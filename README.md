@@ -132,7 +132,7 @@ These reports are from Shannon OSS scans of Photoview 2.4.0, one of the applicat
 - **Docker**: required for the worker container.
 - **Node.js 22+**: required for the recommended `npx` workflow.
 - **AI provider credentials**: Shannon runs on Anthropic, OpenAI, xAI, AWS Bedrock, and [any other provider](docs/ai-providers.md#any-other-provider) in the harness catalogue — each of which you can point at a proxy or LLM gateway through a [custom base URL](docs/ai-providers.md#custom-base-url), and a model the catalogue does not carry can be described with a [custom model configuration](docs/ai-providers.md#custom-model-configuration). You bring your own key, and Keygraph never proxies your model traffic. Shannon is provider-agnostic. See [AI providers](docs/ai-providers.md#suggested-models) for suggested model IDs.
-- **Cyber safeguards cleared with your provider**: Anthropic and OpenAI apply real-time safeguards to cyber-security workloads, which can interrupt a scan mid-run. Complete their guidance for legitimate security testers before your first run - see [AI providers](docs/ai-providers.md#cyber-safeguards-do-this-before-your-first-scan) and the [cyber verification announcement](https://github.com/KeygraphHQ/shannon/discussions/483).
+- **Cyber safeguards cleared with your provider**: Anthropic and OpenAI apply real-time safeguards to cyber-security workloads, which can interrupt a scan mid-run. Complete their guidance for legitimate security testers before your first run - see [AI providers](docs/ai-providers.md#cyber-safeguards-do-this-before-your-first-scan) and the [cyber verification announcement](https://github.com/KeygraphHQ/shannon/discussions/483). xAI models have recently started refusing cyber-security workloads and xAI offers no verification program, so using xAI models is unsupported for now.
 
 
 
@@ -159,7 +159,7 @@ For source builds, authenticated scans, provider-specific setup, and platform no
 > **Prefer to use a subscription instead of API credits?**
 >
 > - **OpenAI Codex:** The latest version of Shannon supports ChatGPT Plus and Pro subscriptions. Follow the [OpenAI Codex subscription setup guide](docs/ai-providers.md#openai-codex-chatgpt-pluspro-subscription) to get started.
-> - **xAI (Grok):** The latest version of Shannon supports xAI subscriptions. Follow the [xAI subscription setup guide](docs/ai-providers.md#xai-grok-subscription) to get started.
+> - **xAI (Grok):** xAI models have recently started refusing cyber-security workloads, so xAI subscriptions are unsupported for now. See the [xAI subscription guide](docs/ai-providers.md#xai-grok-subscription) for details.
 > - **Claude Code:** The latest version of Shannon supports Claude Pro and Max subscriptions, through a `claude setup-token` OAuth token or a Pi login. Follow the [Claude Code subscription setup guide](docs/ai-providers.md#claude-code-subscription) to get started.
 
 
