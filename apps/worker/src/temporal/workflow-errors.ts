@@ -38,6 +38,7 @@ const ERROR_TYPE_TO_CODE: Readonly<Partial<Record<WorkflowFailureType, ErrorCode
   WorkspaceNotFoundError: ErrorCode.CONFIG_NOT_FOUND,
   OpenAiCyberAccessError: ErrorCode.PROVIDER_CYBER_ACCESS_REQUIRED,
   AnthropicCyberAccessError: ErrorCode.PROVIDER_CYBER_ACCESS_REQUIRED,
+  XaiCyberAccessError: ErrorCode.PROVIDER_CYBER_ACCESS_REQUIRED,
 };
 
 export function classifyErrorCode(error: unknown): ErrorCode | undefined {

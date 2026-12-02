@@ -115,6 +115,7 @@ const PRODUCTION_RETRY = {
     'PermanentError',
     'OpenAiCyberAccessError',
     'AnthropicCyberAccessError',
+    'XaiCyberAccessError',
   ] satisfies WorkflowFailureType[],
 };
 

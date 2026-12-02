@@ -892,8 +892,15 @@ export async function runPreflightValidation(input: ActivityInput): Promise<void
 /** The provider-specific cyber-access failure type (see workflow-errors.ts); `openai-codex` maps to the OpenAI error. */
 function cyberAccessErrorType(
   providerId: string,
-): Extract<WorkflowFailureType, 'AnthropicCyberAccessError' | 'OpenAiCyberAccessError'> {
-  return providerId === 'anthropic' ? 'AnthropicCyberAccessError' : 'OpenAiCyberAccessError';
+): Extract<WorkflowFailureType, 'AnthropicCyberAccessError' | 'OpenAiCyberAccessError' | 'XaiCyberAccessError'> {
+  switch (providerId) {
+    case 'anthropic':
+      return 'AnthropicCyberAccessError';
+    case 'xai':
+      return 'XaiCyberAccessError';
+    default:
+      return 'OpenAiCyberAccessError';
+  }
 }
 
 async function checkDaybreakAccess(selection: ModelSelection, logger: ActivityLogger): Promise<DaybreakAccess> {
@@ -942,8 +949,8 @@ function daybreakFailure(
 
 /**
  * Cyber access verification activity. `openai` and `openai-codex` are checked through Daybreak
- * (GPT-5.4 is skipped) and fail the scan unless access is confirmed. Anthropic gets a slice of the
- * exploit agent's workload and gates only on a confirmed decline.
+ * (GPT-5.4 is skipped) and fail the scan unless access is confirmed. Anthropic and xAI get a slice of
+ * the exploit agent's workload and gate only on a confirmed decline.
  *
  * Returns `{ gated }` — true only for a provider that actually gates security workloads, so the
  * caller records the cyber-access stage for those alone (a non-gated provider ran a no-op check).
@@ -963,7 +970,7 @@ export async function runCyberAccessVerification(_input: ActivityInput): Promise
   try {
     const selection = await resolveModelSelection();
 
-    // Only OpenAI and Anthropic gate security workloads — never verify any other provider.
+    // Only OpenAI, Anthropic and xAI gate security workloads; never verify any other provider.
     if (!isCyberGatedProvider(selection.providerId)) {
       logger.info(`Cyber access verification: skipped (provider ${selection.providerId})`);
       return { gated: false };
