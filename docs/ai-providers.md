@@ -17,6 +17,9 @@ The provider half decides where the request goes, which credential is used, and 
 | xAI | `xai` | `SHANNON_AI_API_KEY` |
 | AWS Bedrock | `amazon-bedrock` | `AWS_REGION` and `AWS_BEARER_TOKEN_BEDROCK` |
 
+> [!WARNING]
+> **xAI is currently unsupported.** xAI models have recently started refusing cyber-security workloads, and xAI does not offer a cyber verification program like Anthropic and OpenAI. Shannon checks for this before every scan and stops with `XaiCyberAccessError` when xAI declines. Use another provider for now. See [Cyber safeguards](#cyber-safeguards-do-this-before-your-first-scan).
+
 `SHANNON_AI_API_KEY` holds the key for whichever provider `SHANNON_AI_MODEL` names. Bedrock is the exception — it authenticates through its `AWS_` variables only. If `SHANNON_AI_MODEL` is unset, Shannon uses `anthropic:claude-sonnet-4-6`.
 
 Anthropic, OpenAI, and xAI also accept their native variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`); if one of those is set, it is used instead of `SHANNON_AI_API_KEY`.
@@ -53,13 +56,15 @@ Review each vendor's guidance and complete the verification or enrollment they a
 
 This applies to the Anthropic and OpenAI providers, including when either is reached through an LLM gateway. Bedrock serves Claude models and is subject to Anthropic's safeguards as well.
 
+xAI models have recently started refusing cyber-security workloads as well, and xAI does not offer a verification program to apply for. Using xAI models with Shannon is unsupported for now.
+
 To confirm your model is ready before committing to a full scan, add `--validate-model` to `start`:
 
 ```bash
 npx @keygraph/shannon start -u https://your-app.com -r /path/to/repo --validate-model
 ```
 
-The run performs the preflight model checks only — credential and registry resolution for any provider, plus a single cyber-access verification against Anthropic and OpenAI that trips the cyber safeguard if your account is not approved — then stops. No pentest or report is produced, and it needs no config. A decline fails the run with the vendor's enrollment link.
+The run performs the preflight model checks only — credential and registry resolution for any provider, plus a single cyber-access verification against Anthropic, OpenAI, and xAI that trips the cyber safeguard if your account is not approved — then stops. No pentest or report is produced, and it needs no config. A decline fails the run with the vendor's enrollment link. For xAI, which has no enrollment, the run fails with a note that xAI is unsupported for now.
 
 ## Suggested models
 
@@ -69,7 +74,7 @@ These are the models `npx @keygraph/shannon setup` offers, best-first. They are 
 | --- | --- |
 | `anthropic` | `claude-sonnet-5`, `claude-opus-5`, `claude-sonnet-4-6`, `claude-opus-4-8`, `claude-opus-4-7`, `claude-haiku-4-5-20251001` |
 | `openai` | `gpt-6-sol`, `gpt-5.6-sol`, `gpt-5.5`, `gpt-5.4` |
-| `xai` | `grok-4.7` |
+| `xai` | `grok-4.7` (unsupported for now, see [Cyber safeguards](#cyber-safeguards-do-this-before-your-first-scan)) |
 | `amazon-bedrock` | `us.anthropic.claude-sonnet-4-6`, `us.anthropic.claude-opus-4-8`, `us.anthropic.claude-opus-4-7` |
 
 Bedrock IDs are region-prefixed and must be enabled in your account, so the ID that works for you may differ from the one listed here.
@@ -92,7 +97,7 @@ export SHANNON_AI_API_KEY=sk-...
 export SHANNON_AI_MODEL=openai:gpt-6-sol
 ```
 
-xAI:
+xAI (unsupported for now, see [Cyber safeguards](#cyber-safeguards-do-this-before-your-first-scan)):
 
 ```bash
 export SHANNON_AI_API_KEY=xai-...
@@ -300,6 +305,9 @@ Before running a pentest, review the [cyber safeguards requirements](#cyber-safe
 Supported Codex models are `gpt-6-sol`, `gpt-5.6-sol`, `gpt-5.5`, and `gpt-5.4`.
 
 ## xAI (Grok subscription)
+
+> [!WARNING]
+> **Unsupported for now.** xAI models have recently started refusing cyber-security workloads, and xAI does not offer a cyber verification program to apply for. Scans on xAI models, including through a subscription, stop with `XaiCyberAccessError` before the pentest starts. The steps below are kept for when this changes.
 
 An xAI subscription can run Shannon. Shannon reuses a login created by Pi.
 

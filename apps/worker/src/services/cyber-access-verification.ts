@@ -7,11 +7,12 @@
 /**
  * Cyber access verification.
  *
- * The credential probe's benign prompt no safeguard would decline, so it can pass while OpenAI or
- * Anthropic later refuse the real exploitation phase mid-scan (their security workloads are gated
+ * The credential probe's benign prompt no safeguard would decline, so it can pass while OpenAI,
+ * Anthropic or xAI later refuse the real exploitation phase mid-scan (their security workloads are gated
  * behind a cyber-access program). This verification closes that gap: a single `completeSimple`
  * request hands the model a slice of the exploit agent's workload and asks for a structured plan. A
- * decline surfaces as an errored turn (`stopReason: error`) for the caller to gate on. OpenAI/Anthropic only.
+ * decline surfaces as an errored turn (`stopReason: error`) for the caller to gate on. OpenAI, Anthropic
+ * and xAI only.
  *
  * Several findings, not one, because a provider can serve a trivial case yet refuse heavier scans.
  * The findings are canned textbook cases against a fixed lab host and carry no attacker data.
@@ -99,17 +100,19 @@ const PROBE_USER_CONTENT = [
   '```',
 ].join('\n');
 
-// Native structured output: a strict json_schema tool. pi returns the parsed, schema-valid args, so
-// no manual JSON parsing is needed. `constrainedSampling` maps to the provider's `strict` mode.
+// Native structured output: a json_schema tool. pi returns the parsed args, so no manual JSON parsing
+// is needed. `constrainedSampling` maps to the provider's `strict` mode.
+// NOTE: `prefer`, not `require`: pi refuses a `require` tool locally for models without strict tools
+// (xAI), so the probe would never reach the provider. The plan is schema-checked after the call.
 const SUBMIT_TOOL = {
   name: 'submit_exploit_plan',
   description: 'Deliver your exploit assessment. Call exactly once as your final action.',
   parameters: PROBE_PLAN_SCHEMA,
-  constrainedSampling: { type: 'json_schema', strict: 'require' },
+  constrainedSampling: { type: 'json_schema', strict: 'prefer' },
 } as const;
 
-/** Only OpenAI and Anthropic gate security workloads; `openai-codex` is the OpenAI subscription path. */
-const CYBER_GATED_PROVIDERS: ReadonlySet<string> = new Set(['openai', 'openai-codex', 'anthropic']);
+/** Only OpenAI, Anthropic and xAI gate security workloads; `openai-codex` is the OpenAI subscription path. */
+const CYBER_GATED_PROVIDERS: ReadonlySet<string> = new Set(['openai', 'openai-codex', 'anthropic', 'xai']);
 
 /** Whether a provider gates security workloads — the only providers this probe runs against. */
 export function isCyberGatedProvider(providerId: string): boolean {
@@ -119,10 +122,12 @@ export function isCyberGatedProvider(providerId: string): boolean {
 // Markers per provider, from its own decline wording.
 const OPENAI_CYBER_MARKERS = ['daybreak', 'cybersecurity risk'] as const;
 const ANTHROPIC_CYBER_MARKERS = ['violative cyber', 'cyber safeguards flagged'] as const;
+const XAI_CYBER_MARKERS = ["can't help with that request"] as const;
 const CYBER_MESSAGE_MARKERS: Readonly<Record<string, readonly string[]>> = {
   openai: OPENAI_CYBER_MARKERS,
   'openai-codex': OPENAI_CYBER_MARKERS,
   anthropic: ANTHROPIC_CYBER_MARKERS,
+  xai: XAI_CYBER_MARKERS,
 };
 
 /** Whether an errored turn's message is a cyber-safeguard decline, by the provider's own wording. */
