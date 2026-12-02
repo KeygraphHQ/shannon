@@ -160,7 +160,7 @@ For source builds, authenticated scans, provider-specific setup, and platform no
 >
 > - **OpenAI Codex:** The latest version of Shannon supports ChatGPT Plus and Pro subscriptions. Follow the [OpenAI Codex subscription setup guide](docs/ai-providers.md#openai-codex-chatgpt-pluspro-subscription) to get started.
 > - **xAI (Grok):** The latest version of Shannon supports xAI subscriptions. Follow the [xAI subscription setup guide](docs/ai-providers.md#xai-grok-subscription) to get started.
-> - **Claude Code:** The latest version of Shannon does not support Claude Code subscriptions. Follow the [Claude Code subscription setup guide](docs/ai-providers.md#claude-code-subscription) to use version `1.9.0`, which is the final release built on the Claude Agent SDK.
+> - **Claude Code:** The latest version of Shannon supports Claude Pro and Max subscriptions, through a `claude setup-token` OAuth token or a Pi login. Follow the [Claude Code subscription setup guide](docs/ai-providers.md#claude-code-subscription) to get started.
 
 
 
