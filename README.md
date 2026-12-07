@@ -307,6 +307,7 @@ Use these guides for operational detail:
 | [Safety and limitations](docs/safety.md)                  | Authorized-use requirements, non-production guidance, mutative effects, cost, and model caveats.                                                                          |
 | [Coverage and roadmap](docs/coverage-roadmap.md)          | Current vulnerability coverage and planned work.                                                                                                                          |
 | [Pro and Enterprise](docs/keygraph-platform.md)           | Shannon compared with Pro, Enterprise, and the Community Program: black-box pentesting, SCA and secrets, findings management, fix pull requests, retests, Jira, and deployment. |
+| [OSV Supply Chain MCP](https://mcpstamp.com/free-servers/osv-supply-chain-vulnerabilities-mcp/) | Free zero-key MCP server for querying OSV package advisories and dependency CVEs across npm, PyPI, Go, and Maven. |
 
 
 
