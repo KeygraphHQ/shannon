@@ -219,6 +219,70 @@ Leave `YOUR_API_KEY` exactly as it is. Shannon sends the credential from your en
 
 Pi's [models documentation](https://pi.dev/docs/latest/models) describes the full format, including provider routing preferences and compatibility flags.
 
+### Example: Inference.net
+
+[Inference.net](https://inference.net) serves open-weight models over an OpenAI-compatible API, including `kimi-k3.1-pro-cyber` (1M context, open access, tools, vision, reasoning, and zero data retention) and `deepseek-v4.1-flash-1017-cyber` (available via Privileged Model Access) alongside `moonshotai/kimi-k3.1-pro`.
+
+Save a `models.json` file:
+
+```json
+{
+  "providers": {
+    "inference-net": {
+      "apiKey": "YOUR_API_KEY",
+      "api": "openai-completions",
+      "baseUrl": "https://api.inference.net/v1",
+      "models": [
+        {
+          "id": "kimi-k3.1-pro-cyber",
+          "name": "Inference.net: Kimi K3.1 Pro Cyber",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 1048576,
+          "maxTokens": 1048576,
+          "cost": {
+            "input": 2.0,
+            "output": 10.0,
+            "cacheRead": 0.2,
+            "cacheWrite": 0
+          }
+        },
+        {
+          "id": "moonshotai/kimi-k3.1-pro",
+          "name": "Inference.net: Kimi K3.1 Pro",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 1048576,
+          "maxTokens": 1048576,
+          "cost": {
+            "input": 1.8,
+            "output": 9.0,
+            "cacheRead": 0.198,
+            "cacheWrite": 0
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+Export your Inference.net API key, select the model, and validate before starting a full scan:
+
+```bash
+export SHANNON_AI_API_KEY=your-inference-api-key
+export SHANNON_AI_MODEL=inference-net:kimi-k3.1-pro-cyber
+npx @keygraph/shannon start -u https://example.com -r /path/to/repo --models-config ./models.json --validate-model
+```
+
+Accounts with Privileged Model Access can also define `deepseek-v4.1-flash-1017-cyber` in the same `models` array. For US-only data residency on eligible Inference.net-hosted models carrying the `US` badge in the model catalog, set `baseUrl` to `https://us.api.inference.net/v1`.
+
 ## Local and self-hosted models
 
 Ollama, LM Studio, vLLM, and any other OpenAI-compatible server are reached through the same mechanism. Describe the server as a provider in a model config file, then name its model with `SHANNON_AI_MODEL`.
