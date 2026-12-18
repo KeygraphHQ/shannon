@@ -14,6 +14,8 @@ Shannon uses workspaces to store scan state, logs, prompts, and deliverables. Wo
 - Resuming a `partial` scan retries only the agents that failed. Shannon then writes the report again so it includes the retried results, so finding numbers and wording can differ from the previous report.
 - The final report is surfaced at the workspace root as `Security-Assessment-Report.pdf` and `Security-Assessment-Report.md`. Run internals — deliverables, logs, prompts, and session state — live under a hidden `.shannon/` directory.
 
+Keep reports and workspace files private. See [handling workspace artifacts privately](safety.md#handle-workspace-artifacts-privately) before sharing excerpts.
+
 > [!NOTE]
 > The URL must match the original workspace URL when resuming. Shannon rejects mismatched URLs to prevent cross-target contamination.
 
