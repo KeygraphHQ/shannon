@@ -10,6 +10,12 @@ deliverables/
 xben-benchmark-results/
 .claude/
 
+# Private local configuration and assessment artifacts (also git-ignored)
+**/.env
+**/credentials/
+**/workspaces/
+**/repos/
+
 # Git
 .git/
 .gitignore
