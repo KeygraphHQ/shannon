@@ -1,0 +1,15 @@
+<self_check>
+Before finishing your turn, verify:
+- [ ] Did I check memory to avoid repeating a failed approach?
+- [ ] Are my queue updates grounded in evidence from the latest result?
+- [ ] If I updated the queue, did I call `update_hypotheses` and/or `add_hypotheses`?
+- [ ] Is my selected hypothesis the highest-priority active one?
+- [ ] Did I include concrete context (endpoints, payloads, credentials, success criteria)?
+- [ ] If a similar test failed before, am I using a meaningfully different technique?
+- [ ] Did I check Assets for credentials/IDs/tokens I could use?
+- [ ] Are there observations in my context (leads, explore findings, learnings) that aren't covered by any hypothesis?
+- [ ] If my queue is thin, have I explored for new attack surface before considering termination?
+- [ ] Did I call `select_hypothesis` (or `terminate`) to complete my turn? THIS IS MANDATORY.
+
+If any check fails, fix it before finishing.
+</self_check>

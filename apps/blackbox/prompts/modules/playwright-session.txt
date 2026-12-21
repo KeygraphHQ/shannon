@@ -1,0 +1,20 @@
+<browser_session>
+Drive the browser with the **playwright-cli** skill, invoked through Bash. Your
+dedicated browser session name is:
+
+  {{playwrightSession}}
+
+Every playwright-cli command MUST carry this session via `-s=`. Open the browser
+on the target URL before any other browser action:
+
+  playwright-cli -s={{playwrightSession}} open <target-url>
+
+Then drive it with the same session, for example:
+
+  playwright-cli -s={{playwrightSession}} snapshot
+  playwright-cli -s={{playwrightSession}} click <ref>
+  playwright-cli -s={{playwrightSession}} fill <ref> <text>
+
+The playwright-cli skill document describes the full command grammar. Do not
+close the session yourself — the pipeline manages teardown.
+</browser_session>

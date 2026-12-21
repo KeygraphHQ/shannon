@@ -52,6 +52,15 @@ npx @keygraph/shannon start -u https://example.com -r /path/to/repo
 
 The target repository is mounted read-only inside the worker container.
 
+A black-box scan needs no repository. Pass `--blackbox` instead of `-r`:
+
+```bash
+npx @keygraph/shannon start -u https://example.com --blackbox
+./shannon start -u https://example.com --blackbox
+```
+
+See [Scan modes](scan-modes.md).
+
 ## Common Commands
 
 Monitor progress:
@@ -69,18 +78,21 @@ Source-build equivalents:
 
 ```bash
 ./shannon logs [<workspace>]                 # the combined live log (unchanged default)
-./shannon logs [<workspace>] --agent <name>  # tail one agent's own log
-./shannon logs [<workspace>] --list-agents   # list the agents with their own log
+./shannon logs [<workspace>] --agent <name>  # tail one agent's own log (white-box scans)
+./shannon logs [<workspace>] --list-agents   # list the agents with their own log (white-box scans)
 ./shannon status [<workspace>]
 ./shannon scans
 ./shannon version
 ```
 
-Every scan writes one combined `.shannon/workflow.log` and a per-agent projection of it under
+Every white-box scan writes one combined `.shannon/workflow.log` and a per-agent projection of it under
 `.shannon/agents/`: one file per pipeline agent (`recon.log`, `xss-vuln.log`, …) and one per Capella
 stage (`agentic-sast-research.log`, …). Delegated subagents fold into their parent's file, and a
 Capella stage's concurrent sessions share its file with an inline session label. The combined log
 stays canonical; the per-agent files are best-effort projections.
+
+A black-box scan writes the same `.shannon/workflow.log`, plus a single `.shannon/agent.log` with every agent's
+activity. It has no per-agent files, so `--agent` and `--list-agents` apply to white-box scans only.
 
 Open the Temporal Web UI for detailed monitoring:
 
@@ -125,6 +137,12 @@ npx @keygraph/shannon start -u https://example.com -r /path/to/repo --follow
 # Validate the configured login only, then stop (no pentest or report).
 npx @keygraph/shannon start -u https://example.com -r /path/to/repo -c /path/to/my-config.yaml --validate-auth
 
+# Black-box pentest of the running application, with no repository.
+npx @keygraph/shannon start -u https://example.com --blackbox
+
+# Black-box pentest with a configuration file and a named workspace.
+npx @keygraph/shannon start -u https://example.com --blackbox -c /path/to/my-config.yaml -w q1-dast
+
 # List running and completed scans.
 npx @keygraph/shannon scans
 ```
@@ -138,6 +156,8 @@ Source-build examples:
 ./shannon start -u https://example.com -r /path/to/repo -w q1-audit
 ./shannon start -u https://example.com -r /path/to/repo --follow
 ./shannon start -u https://example.com -r /path/to/repo -c /path/to/my-config.yaml --validate-auth
+./shannon start -u https://example.com --blackbox
+./shannon start -u https://example.com --blackbox -c /path/to/my-config.yaml -w q1-dast
 ./shannon scans
 
 # Rebuild the worker image.
@@ -162,8 +182,10 @@ workspaces/{hostname}_{sessionId}/
 `-- .shannon/                       # internals
     |-- deliverables/               # report source, per-phase analysis, queues
     |-- agents/                     # per-agent log projections, one file per agent/Capella stage
-    |-- prompts/                    # rendered prompts
+    |-- reconciliation/             # finding reconciliation artifacts
     |-- scratchpad/                 # screenshots, scripts
     |-- session.json                # resume state
     `-- workflow.log
 ```
+
+A black-box scan has the same top level, with its own internals under `.shannon/`. See [Black-box output](scan-modes.md#black-box-output).

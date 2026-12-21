@@ -1,0 +1,7 @@
+## Rules of Engagement — BINDING
+
+The following rules of engagement are set by the user. These are binding constraints on your behavior and override default behavior where they conflict.
+
+{{rulesOfEngagement}}
+
+If a rule of engagement conflicts with your assigned task, follow the rule of engagement.

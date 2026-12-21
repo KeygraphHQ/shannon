@@ -76,6 +76,7 @@ import {
   runAuthVulnAgent,
   runAuthzExploitAgent,
   runAuthzVulnAgent,
+  runBrowserPreflightCheck,
   runCyberAccessVerification,
   runInjectionExploitAgent,
   runInjectionVulnAgent,
@@ -92,6 +93,7 @@ import {
   surfaceReportOutputs,
   syncCodePathDenyRules,
   syncPlaywrightStealthConfig,
+  watchTargetLiveness,
 } from './activities.js';
 import { createReconciliationActivityRegistry } from './reconcile-activities.js';
 import type { AgenticSastInput, PipelineInput, PipelineProgress, PipelineState } from './shared.js';
@@ -150,6 +152,7 @@ export const PENTEST_ACTIVITY_NAMES = Object.freeze([
   'runReportAgent',
   'runPreflightValidation',
   'runCyberAccessVerification',
+  'runBrowserPreflightCheck',
   'runAuthenticationValidation',
   'initDeliverableGit',
   'syncPlaywrightStealthConfig',
@@ -172,6 +175,7 @@ export const PENTEST_ACTIVITY_NAMES = Object.freeze([
   'logPhaseTransition',
   'logWorkflowComplete',
   'saveCheckpoint',
+  'watchTargetLiveness',
 ] as const);
 
 export const pentestActivities = Object.freeze({
@@ -191,6 +195,7 @@ export const pentestActivities = Object.freeze({
   runReportAgent,
   runPreflightValidation,
   runCyberAccessVerification,
+  runBrowserPreflightCheck,
   runAuthenticationValidation,
   initDeliverableGit,
   syncPlaywrightStealthConfig,
@@ -213,6 +218,7 @@ export const pentestActivities = Object.freeze({
   logPhaseTransition,
   logWorkflowComplete,
   saveCheckpoint,
+  watchTargetLiveness,
 });
 
 const registeredPentestNames = Object.keys(pentestActivities).sort();

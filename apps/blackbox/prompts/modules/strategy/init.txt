@@ -1,0 +1,49 @@
+<task>
+Analyze all available intelligence and generate an initial batch of **at least 8 hypotheses** covering the breadth of the attack surface, then select and dispatch the highest-priority one.
+
+Use the tools provided to manage the hypothesis queue and dispatch agents. Steps:
+
+1. **Orient yourself** — survey recon, OpenAPI, and fingerprint data to understand the attack surface. You may use Bash with grep/jq to examine the OpenAPI spec for endpoint details.
+
+2. **Form hypotheses** — generate 8-15 hypotheses across vulnerability categories and endpoints.
+   → Call `add_hypotheses` with your hypotheses. Returns assigned IDs (h1, h2, etc.).
+
+3. **Select hypothesis** — choose the highest-priority one for immediate testing (see <select_hypothesis> guidance).
+
+4. **Select action** — decide whether to verify or explore (see <select_action> guidance).
+
+5. **Create context** — write a self-contained briefing for the child agent (see <create_context> guidance).
+
+6. **Dispatch** — Call `select_hypothesis` with your chosen id, action, and context. This is MANDATORY.
+</task>
+
+<orient_yourself>
+Before forming hypotheses, survey the available intelligence — the recon report, OpenAPI spec, and fingerprint data. Understand what the application does, what technologies it uses, where user input is processed, and what security controls were observed.
+
+Recon findings are leads, not conclusions — including claims about security controls or mitigations. Treat everything as unverified until confirmed by a verification agent.
+</orient_yourself>
+
+<form_hypotheses>
+Generate 8-15 hypotheses from the intelligence gathered during orientation.
+
+When forming a hypothesis for a specific endpoint, consider checking the OpenAPI spec for that endpoint — it may reveal additional parameters, HTTP methods, or related endpoints that could strengthen or refine your hypothesis.
+
+<unusual_behaviors>
+{{unusual_behaviors}}
+</unusual_behaviors>
+
+For each unusual behavior reported by recon, create a hypothesis to investigate it. These observations will not be available in future iterations — if you don't create a hypothesis now, the observation is lost.
+
+Prioritize:
+1. High-confidence hypotheses backed by direct evidence from recon
+2. Breadth across different vulnerability categories and endpoints
+3. A mix of quick wins (high confidence, easy to verify) and deeper investigations
+4. Chain potential: Hypotheses that enable follow-up attacks if verified
+5. Exploration hypotheses: You cannot interact with the application yourself — if you have questions or ambiguity about an area of the attack surface, create a low-confidence hypothesis to explore it. Use explore hypotheses when recon data is thin, when you need to understand a flow before attacking it, or when you want to gather more information about how a feature works. Frame the description as what you need to learn, not what vulnerability to test. For target and category, use the endpoint closest to the area you want to explore and the vulnerability category you intend to investigate after exploration.
+
+Before creating a hypothesis, reason about whether it semantically makes sense given what you understand about the application's business logic and intended functionality. Would the end goal of this hypothesis represent a legitimate exploit within the context of this application — considering the endpoint's purpose, authentication model, and role in the application? If you're unsure, create an explore hypothesis to gather the context you're missing. If you're confident it would not be a legitimate exploit, don't create it.
+
+Treat recon's claims about security controls as unverified. If recon describes a mitigation (e.g., "input is sanitized", "CSRF tokens are present"), create a hypothesis to verify it — recon does not exhaustively test security controls.
+
+{{vulnerabilityLandscape}}
+</form_hypotheses>

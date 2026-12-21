@@ -400,8 +400,11 @@ function forwardEtcHostsFlags(): string[] {
 export interface WorkerOptions {
   version: string;
   url: string;
-  repo: { hostPath: string; containerPath: string };
+  /** The target repository, mounted read-only. Absent for a blackbox scan, which reads no code. */
+  repo?: { hostPath: string; containerPath: string };
   worktreeGit?: WorktreeGitMounts;
+  /** Run the blackbox (DAST) engine entrypoint instead of the pentest worker; needs no repo. */
+  blackbox?: boolean;
   workspacesDir: string;
   taskQueue: string;
   workflowId: string;
@@ -409,6 +412,7 @@ export interface WorkerOptions {
   envFlags: string[];
   config?: { hostPath: string; containerPath: string };
   modelsConfig?: { hostPath: string; containerPath: string };
+  openapiSpec?: { hostPath: string; containerPath: string };
   promptsDir?: string;
   outputDir?: string;
   workspace: string;
@@ -454,26 +458,43 @@ export function spawnWorker(opts: WorkerOptions): ChildProcess {
 
   // Volume mounts
   args.push('-v', `${opts.workspacesDir}:/app/workspaces`);
-  args.push('-v', `${opts.repo.hostPath}:${opts.repo.containerPath}:ro`);
 
-  // A worktree's git data lives in the main repo's .git, reached through a generated `.git` pointer.
-  if (opts.worktreeGit) {
-    const { commonDir, pointer } = opts.worktreeGit;
-    args.push('-v', `${commonDir.hostPath}:${commonDir.containerPath}:ro`);
-    args.push('-v', `${pointer.hostPath}:${pointer.containerPath}:ro`);
+  // Point the blackbox engine's per-run workspace base at the mounted host dir from process start,
+  // so its run artifacts, logs, and report land on the host (and survive the --rm container) rather
+  // than in an unmounted fallback. Set as a real env flag because the engine reads this before its
+  // own startup code can assign it.
+  if (opts.blackbox) {
+    args.push('-e', 'SHANNON_WORKSPACES_DIR=/app/workspaces');
   }
 
-  // Writable overlays: shadow .shannon/ and .playwright/ inside the :ro repo with workspace-backed
-  // dirs, nested under the run's INTERNAL_DIR. Container paths are unchanged.
-  const internalPath = path.join(opts.workspacesDir, opts.workspace, INTERNAL_DIR);
-  args.push('-v', `${path.join(internalPath, 'deliverables')}:${opts.repo.containerPath}/.shannon/deliverables`);
-  args.push('-v', `${path.join(internalPath, 'scratchpad')}:${opts.repo.containerPath}/.shannon/scratchpad`);
-  args.push('-v', `${path.join(internalPath, '.playwright-cli')}:${opts.repo.containerPath}/.shannon/.playwright-cli`);
-  args.push('-v', `${path.join(internalPath, '.playwright')}:${opts.repo.containerPath}/.playwright`);
+  // A blackbox scan reads no source, so it mounts no repository, git data, or repo-shadowing
+  // overlays; the engine works entirely from the target URL and the persistent workspace.
+  if (opts.repo) {
+    args.push('-v', `${opts.repo.hostPath}:${opts.repo.containerPath}:ro`);
 
-  // Local mode: mount prompts for live editing
+    // A worktree's git data lives in the main repo's .git, reached through a generated `.git` pointer.
+    if (opts.worktreeGit) {
+      const { commonDir, pointer } = opts.worktreeGit;
+      args.push('-v', `${commonDir.hostPath}:${commonDir.containerPath}:ro`);
+      args.push('-v', `${pointer.hostPath}:${pointer.containerPath}:ro`);
+    }
+
+    // Writable overlays: shadow .shannon/ and .playwright/ inside the :ro repo with workspace-backed
+    // dirs, nested under the run's INTERNAL_DIR. Container paths are unchanged.
+    const internalPath = path.join(opts.workspacesDir, opts.workspace, INTERNAL_DIR);
+    args.push('-v', `${path.join(internalPath, 'deliverables')}:${opts.repo.containerPath}/.shannon/deliverables`);
+    args.push('-v', `${path.join(internalPath, 'scratchpad')}:${opts.repo.containerPath}/.shannon/scratchpad`);
+    args.push(
+      '-v',
+      `${path.join(internalPath, '.playwright-cli')}:${opts.repo.containerPath}/.shannon/.playwright-cli`,
+    );
+    args.push('-v', `${path.join(internalPath, '.playwright')}:${opts.repo.containerPath}/.playwright`);
+  }
+
+  // Local mode: mount prompts for live editing. The blackbox engine ships its own prompt tree.
   if (opts.promptsDir) {
-    args.push('-v', `${opts.promptsDir}:/app/apps/worker/prompts:ro`);
+    const promptsTarget = opts.blackbox ? '/app/apps/blackbox/prompts' : '/app/apps/worker/prompts';
+    args.push('-v', `${opts.promptsDir}:${promptsTarget}:ro`);
   }
 
   if (opts.config) {
@@ -484,6 +505,11 @@ export function spawnWorker(opts: WorkerOptions): ChildProcess {
   // this fixed path, so nothing about --models-config travels through the environment.
   if (opts.modelsConfig) {
     args.push('-v', `${opts.modelsConfig.hostPath}:${opts.modelsConfig.containerPath}:ro`);
+  }
+
+  // The config's spec path is a host path, so the scan reads the spec from this fixed mount.
+  if (opts.openapiSpec) {
+    args.push('-v', `${opts.openapiSpec.hostPath}:${opts.openapiSpec.containerPath}:ro`);
   }
 
   // Customer-copy destination. The workflow surfaces only final report artifacts here.
@@ -508,8 +534,12 @@ export function spawnWorker(opts: WorkerOptions): ChildProcess {
   // Image
   args.push(getWorkerImage(opts.version));
 
-  // Worker command
-  args.push('node', 'apps/worker/dist/temporal/worker.js', opts.url, opts.repo.containerPath);
+  // Worker command. The blackbox engine has its own entrypoint and takes no repository argument.
+  if (opts.blackbox) {
+    args.push('node', 'apps/blackbox/dist/temporal/worker.js', opts.url);
+  } else {
+    args.push('node', 'apps/worker/dist/temporal/worker.js', opts.url, opts.repo?.containerPath ?? '');
+  }
   args.push('--task-queue', opts.taskQueue);
   args.push('--workflow-id', opts.workflowId);
   if (opts.config) {

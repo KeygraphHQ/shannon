@@ -192,6 +192,7 @@ interface ParsedStartArgs {
   authOnly: boolean;
   validateModel: boolean;
   php2shell: boolean;
+  blackbox: boolean;
   yes: boolean;
 }
 
@@ -212,6 +213,7 @@ function parseStartArgs(argv: string[]): ParsedStartArgs {
       authOnly: ['--validate-auth'],
       validateModel: ['--validate-model'],
       php2shell: ['--exp-php2shell'],
+      blackbox: ['--blackbox'],
       yes: ['-y', '--yes'],
     },
   });
@@ -221,8 +223,9 @@ function parseStartArgs(argv: string[]): ParsedStartArgs {
   if (!url) {
     failUsage('--url is required', `Usage: ${commandPrefix()} start -u <url> -r <path>`);
   }
-  // --exp-php2shell is a network probe and does not read a repository, so -r is optional for it.
-  if (!repo && !flags.php2shell) {
+  // --exp-php2shell is a network probe and --blackbox scans from the URL alone, so neither reads a
+  // repository and -r is optional for them.
+  if (!repo && !flags.php2shell && !flags.blackbox) {
     failUsage('--repo is required', `Usage: ${commandPrefix()} start -u <url> -r <path>`);
   }
 
@@ -245,11 +248,15 @@ function parseStartArgs(argv: string[]): ParsedStartArgs {
     failUsage('--exp-php2shell cannot be combined with --validate-auth or --validate-model');
   }
 
+  if (flags.blackbox && flags.php2shell) {
+    failUsage('--blackbox cannot be combined with --exp-php2shell');
+  }
+
   if (flags.authOnly && !values.config) {
-    failUsage(
-      '--validate-auth needs a config file with an authentication block',
-      `Usage: ${commandPrefix()} start -u <url> -r <path> -c <config.yaml> --validate-auth`,
-    );
+    const usage = flags.blackbox
+      ? `${commandPrefix()} start --blackbox -u <url> -c <config.yaml> --validate-auth`
+      : `${commandPrefix()} start -u <url> -r <path> -c <config.yaml> --validate-auth`;
+    failUsage('--validate-auth needs a config file with an authentication block', `Usage: ${usage}`);
   }
 
   return {
@@ -261,6 +268,7 @@ function parseStartArgs(argv: string[]): ParsedStartArgs {
     authOnly: !!flags.authOnly,
     validateModel: !!flags.validateModel,
     php2shell: !!flags.php2shell,
+    blackbox: !!flags.blackbox,
     yes: !!flags.yes,
     ...(values.config && { config: values.config }),
     ...(values.modelsConfig && { modelsConfig: values.modelsConfig }),

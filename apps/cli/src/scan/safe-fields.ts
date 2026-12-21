@@ -287,6 +287,9 @@ const WORKFLOW_FAILURE_MESSAGES: Readonly<Record<string, string>> = Object.freez
   AgentExecutionError: 'An agent could not complete its work.',
   GitError: 'The scan checkpoint could not be updated.',
   InvalidTargetError: 'The target could not be reached.',
+  TargetUnreachableMidRunError: 'The target stopped responding during the pentest.',
+  TargetPageNotLoadedError: 'The target page did not load in the browser.',
+  LoginPageNotLoadedError: 'The login page did not load in the browser.',
   AuthLoginFailedError: 'The configured login could not be completed.',
   PipelineFailedError: 'The vulnerability analysis phase could not be completed.',
   ReportDraftError: 'The report could not be saved.',
@@ -305,6 +308,8 @@ const WORKFLOW_FAILURE_MESSAGES: Readonly<Record<string, string>> = Object.freez
   WorkspaceNotFoundError: 'The requested workspace was not found.',
   NoCheckpointsError: 'This workspace has no completed work to resume.',
   URLMismatchError: 'This workspace was created for a different target URL.',
+  // Blackbox-only: the DAST engine's provider-billing failure has no whitebox worker counterpart.
+  ProviderCreditsExhausted: 'The AI provider reported the account has no remaining credits.',
   OpenAiCyberAccessError: 'OpenAI declined the security workload behind its cyber-access program.',
   AnthropicCyberAccessError: 'Anthropic declined the security workload behind its cyber-access program.',
   XaiCyberAccessError: 'xAI declined the security workload under its usage safeguards.',
@@ -314,9 +319,59 @@ const WORKFLOW_FAILURE_MESSAGES: Readonly<Record<string, string>> = Object.freez
   UnknownError: 'A scan step failed with an unclassified error.',
 });
 
+/** Mirrors WORKFLOW_FAILURE_HINTS in apps/worker/src/types/workflow-failures.ts. */
+const WORKFLOW_FAILURE_HINTS: Readonly<Record<string, string>> = Object.freeze({
+  AuthenticationError: "Verify the selected provider's API key is valid and not expired.",
+  ModelNotFoundError: 'Check SHANNON_AI_MODEL against pi.dev/models, or supply the model with --models-config.',
+  ModelConfigError: 'Check the --models-config file parses and matches pi’s models.json schema.',
+  ConfigurationError: 'Check your CONFIG file path and contents.',
+  GitError: 'Check repository path and git state.',
+  InvalidTargetError: 'Verify the target URL is correct and accessible.',
+  TargetUnreachableMidRunError:
+    'Confirm the target is reachable again, then re-run the same -w to resume from the last checkpoint.',
+  TargetPageNotLoadedError: 'Verify the target URL renders in a browser from the scanner network.',
+  LoginPageNotLoadedError: 'Verify the configured login URL renders in a browser from the scanner network.',
+  PipelineFailedError: 're-run the same -w to retry from the last checkpoint.',
+  ReportAssemblyError: 're-run the same -w to retry the report from the last checkpoint.',
+  ReportFinalizationError: 're-run the same -w to retry the report from the last checkpoint.',
+  ReportFinalizationIntegrityError: 'start a new scan with a different -w name.',
+  IncompatibleWorkspaceError: 'start a new scan with a different -w name.',
+  CorruptedSessionError: "start a new scan with a different -w name. This workspace's files are left untouched.",
+  DurableStateConflictError: 'start a new scan with a different -w name.',
+  WorkspaceNotFoundError: 'check the -w name against: shannon scans',
+  NoCheckpointsError: 'start a new scan with a different -w name.',
+  URLMismatchError: 'check -u, or start a new scan with a different -w name.',
+  OpenAiCyberAccessError:
+    'Your OpenAI organization must be approved for cyber use. Apply for cyber access at https://chatgpt.com/cyber, then retry. Or use the gpt-5.4 model instead.',
+  AnthropicCyberAccessError:
+    'Your Anthropic organization must complete cyber verification. See https://support.claude.com/en/articles/14604842-real-time-cyber-safeguards-on-claude-opus-and-sonnet, then retry. Or use the claude-sonnet-4-6 model instead.',
+  XaiCyberAccessError:
+    'xAI does not currently offer a cyber verification program like Anthropic and OpenAI, so there is no access to apply for. Select another model with SHANNON_AI_MODEL.',
+  CyberAccessUnverifiedError:
+    'Check the OpenAI credential and endpoint, then retry. If SHANNON_AI_BASE_URL is set, that endpoint must forward the access_programs request field to OpenAI.',
+  TransientError: 're-run the same -w to retry from the last checkpoint.',
+});
+
 export interface TerminalFailureEvidence {
   readonly failureType?: string | undefined;
   readonly failureCheckCode?: string | undefined;
+}
+
+/**
+ * A black-box scan's failure in the `|`-delimited shape the white-box worker writes: context, the
+ * fixed message for its type, a hint when there is one, and the reference code. Built from the
+ * failure's structured type, so the engine's own text is never shown; it stays in workflow.log.
+ */
+export function blackboxFailureMessage(evidence: TerminalFailureEvidence): string {
+  const { failureType } = evidence;
+  if (failureType === undefined || !Object.hasOwn(WORKFLOW_FAILURE_MESSAGES, failureType)) {
+    return 'Pipeline failed|The scan could not be completed.';
+  }
+  const segments = ['Pipeline failed', WORKFLOW_FAILURE_MESSAGES[failureType]];
+  const hint = WORKFLOW_FAILURE_HINTS[failureType];
+  if (hint) segments.push(`Hint: ${hint}`);
+  segments.push(`Reference code: ${failureType}`);
+  return segments.join('|');
 }
 
 /**
@@ -329,6 +384,10 @@ export function safeTerminalFailure(hasFailure: boolean, evidence: TerminalFailu
   if (failureType === undefined || !Object.hasOwn(WORKFLOW_FAILURE_MESSAGES, failureType)) {
     return 'The scan could not be completed.';
   }
-  const showCheck = failureCheckCode !== undefined && safeCliIdentifier(failureCheckCode) === failureCheckCode;
+  // A check code equal to the type adds nothing, so only a distinct one is shown in brackets.
+  const showCheck =
+    failureCheckCode !== undefined &&
+    failureCheckCode !== failureType &&
+    safeCliIdentifier(failureCheckCode) === failureCheckCode;
   return `${WORKFLOW_FAILURE_MESSAGES[failureType]} Reference: ${failureType}${showCheck ? ` (${failureCheckCode})` : ''}`;
 }

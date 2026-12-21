@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { fail } from './errors.js';
 
 /**
@@ -142,5 +143,43 @@ export function resolveModelsConfig(modelsConfigArg: string): MountPair {
   return {
     hostPath,
     containerPath: MODELS_CONFIG_CONTAINER_PATH,
+  };
+}
+
+// IMPORTANT: Must match OPENAPI_SPEC_PATH in apps/blackbox/src/utils/scan-config.ts.
+export const OPENAPI_SPEC_CONTAINER_PATH = '/app/openapi-spec';
+
+/** Relative to the config file. A spec that is missing or unusable stops the launch; the error never quotes the file. */
+export function resolveOpenapiSpec(configHostPath: string, openapiValue: string): MountPair {
+  const hostPath = path.resolve(path.dirname(configHostPath), expandHome(openapiValue));
+
+  if (!fs.existsSync(hostPath)) {
+    fail(`OpenAPI spec not found: ${hostPath}`);
+  }
+  if (!fs.statSync(hostPath).isFile()) {
+    fail(`OpenAPI spec is not a file: ${hostPath}`);
+  }
+
+  let text: string;
+  try {
+    text = fs.readFileSync(hostPath, 'utf8');
+  } catch {
+    fail(`OpenAPI spec could not be read: ${hostPath}`);
+  }
+
+  let spec: unknown;
+  try {
+    spec = parseYaml(text);
+  } catch {
+    fail(`OpenAPI spec is not valid YAML: ${hostPath}`);
+  }
+  const hasPaths = typeof spec === 'object' && spec !== null && !Array.isArray(spec) && 'paths' in spec;
+  if (!hasPaths) {
+    fail(`OpenAPI spec has no "paths" key: ${hostPath}`);
+  }
+
+  return {
+    hostPath,
+    containerPath: OPENAPI_SPEC_CONTAINER_PATH,
   };
 }

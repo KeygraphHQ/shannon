@@ -67,6 +67,8 @@ Source-build equivalent:
 ./shannon start -u http://host.docker.internal:3000 -r /path/to/repo
 ```
 
+The same applies to black-box scans: pass `--blackbox` in place of `-r /path/to/repo`.
+
 ## Custom Hostnames
 
 If your local stack uses custom hostnames mapped in `/etc/hosts`, Shannon forwards those entries into the worker container at scan start.

@@ -197,7 +197,7 @@ jobs:
         run: pnpm install --lockfile-only
 
       - name: Build CLI
-        run: pnpm --filter @keygraph/shannon run build
+        run: pnpm turbo run build --filter=@keygraph/shannon...
 
       - name: Publish npm package
         working-directory: apps/cli
