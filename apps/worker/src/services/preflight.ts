@@ -34,6 +34,7 @@ import {
   SessionManager,
   SettingsManager,
 } from '@earendil-works/pi-coding-agent';
+import type { Config, Rule } from '@shannon/config';
 import { glob } from 'zx';
 import {
   type CuratedProviderId,
@@ -51,7 +52,6 @@ import { PI_RETRY_SETTINGS } from '../ai/pi/retry-settings.js';
 import { providerTurnError } from '../ai/pi/turn-error.js';
 import { parseConfig } from '../config-parser.js';
 import type { ActivityLogger } from '../types/activity-logger.js';
-import type { Config, Rule } from '../types/config.js';
 import { ErrorCode } from '../types/errors.js';
 import { err, isErr, ok, type Result } from '../types/result.js';
 import { isRetryableFailure, PentestError } from './error-handling.js';
@@ -235,6 +235,21 @@ async function validateCodePathsExist(
 
 // === Credential Validation ===
 
+/** Model usage a preflight check spends, so the run's total cost counts it. */
+export interface PreflightUsage {
+  costUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+  numTurns: number;
+}
+
+function addTurnUsage(usage: PreflightUsage, message: AssistantMessage): void {
+  usage.numTurns += 1;
+  usage.inputTokens += message.usage?.input ?? 0;
+  usage.outputTokens += message.usage?.output ?? 0;
+  usage.costUsd += message.usage?.cost?.total ?? 0;
+}
+
 /**
  * Minimal pi session probe against the model the scan will use, so credentials the
  * account cannot use fail here rather than partway through the run. The descriptor
@@ -245,9 +260,10 @@ async function probeCredentialsWithPi(
   model: Model<Api>,
   modelRuntime: ModelRuntime,
   authType: string,
-): Promise<Result<void, PentestError>> {
+): Promise<Result<PreflightUsage, PentestError>> {
   let failedTurn: AssistantMessage | undefined;
   let session: AgentSession | undefined;
+  const usage: PreflightUsage = { costUsd: 0, inputTokens: 0, outputTokens: 0, numTurns: 0 };
   try {
     ({ session } = await createAgentSession({
       cwd: os.tmpdir(),
@@ -258,8 +274,9 @@ async function probeCredentialsWithPi(
       settingsManager: SettingsManager.inMemory({ retry: PI_RETRY_SETTINGS, compaction: { enabled: false } }),
     }));
     session.subscribe((e) => {
-      if (e.type === 'turn_end' && e.message.role === 'assistant' && e.message.stopReason === 'error') {
-        failedTurn = e.message;
+      if (e.type === 'turn_end' && e.message.role === 'assistant') {
+        addTurnUsage(usage, e.message);
+        if (e.message.stopReason === 'error') failedTurn = e.message;
       }
     });
     await session.prompt('hi');
@@ -278,8 +295,14 @@ async function probeCredentialsWithPi(
     session?.dispose();
   }
 
-  if (failedTurn) return err(providerTurnError(failedTurn, `${authType} validation failed`));
-  return ok(undefined);
+  if (failedTurn) {
+    const turnError = providerTurnError(failedTurn, `${authType} validation failed`);
+    if (turnError.retryable) return err(turnError);
+    // NOTE: a one-word prompt with no tools that the provider rejects outright, after transient
+    // faults are ruled out, points at the credential or the account's access to the model.
+    return err(new PentestError(turnError.message, 'config', false, { authType }, ErrorCode.AUTH_FAILED));
+  }
+  return ok(usage);
 }
 
 /** Credential env var a curated provider reads, for "credential missing" messages. */
@@ -305,7 +328,7 @@ function describeAuth(providerId: string, baseUrl: string | undefined): string {
 }
 
 /** Validate the model selection and its credentials via a minimal pi session. */
-async function validateCredentials(logger: ActivityLogger): Promise<Result<void, PentestError>> {
+async function validateCredentials(logger: ActivityLogger): Promise<Result<PreflightUsage, PentestError>> {
   // 1. Resolve the run's model. A malformed spec or unknown provider fails here,
   //    before any scan work begins.
   let spec: ModelSpec;
@@ -395,13 +418,20 @@ async function validateCredentials(logger: ActivityLogger): Promise<Result<void,
   const probe = await probeCredentialsWithPi(baseModel, modelRuntime, authType);
   if (isErr(probe)) return probe;
   logger.info(`${authType} OK`);
-  return ok(undefined);
+  return probe;
 }
 
 // === Target URL Validation ===
 
-/** HTTP HEAD with TLS verification disabled — we check reachability, not certificate validity. */
-function httpHead(url: string, timeoutMs: number, addresses: LookupAddress[]): Promise<number> {
+const SERVER_ERROR_STATUS = 500;
+
+/** HTTP request with TLS verification disabled — we check reachability, not certificate validity. */
+function httpStatus(
+  url: string,
+  method: 'HEAD' | 'GET',
+  timeoutMs: number,
+  addresses: LookupAddress[],
+): Promise<number> {
   return new Promise((resolve, reject) => {
     const parsed = new URL(url);
     const isHttps = parsed.protocol === 'https:';
@@ -410,7 +440,7 @@ function httpHead(url: string, timeoutMs: number, addresses: LookupAddress[]): P
     const req = transport.request(
       url,
       {
-        method: 'HEAD',
+        method,
         timeout: timeoutMs,
         lookup: pinnedLookup(addresses),
         ...(isHttps && { rejectUnauthorized: false }),
@@ -482,9 +512,24 @@ async function validateTargetUrl(targetUrl: string, logger: ActivityLogger): Pro
     );
   }
 
-  // 4. HTTP reachability check (socket pinned to the resolved addresses).
+  // 4. HTTP reachability check (socket pinned to the resolved addresses). A server error counts as
+  //    down, as the mid-run liveness check counts it; GET is retried since some servers fail only on HEAD.
   try {
-    await httpHead(targetUrl, TARGET_URL_TIMEOUT_MS, addresses);
+    let status = await httpStatus(targetUrl, 'HEAD', TARGET_URL_TIMEOUT_MS, addresses);
+    if (status >= SERVER_ERROR_STATUS) {
+      status = await httpStatus(targetUrl, 'GET', TARGET_URL_TIMEOUT_MS, addresses);
+    }
+    if (status >= SERVER_ERROR_STATUS) {
+      return err(
+        new PentestError(
+          `Target URL ${targetUrl} answered with HTTP ${status}. Verify the site is up and serving.`,
+          'network',
+          false,
+          { targetUrl, status },
+          ErrorCode.TARGET_UNREACHABLE,
+        ),
+      );
+    }
 
     logger.info('Target URL OK');
     return ok(undefined);
@@ -536,7 +581,7 @@ export async function runPreflightChecks(
   repoPath: string,
   configPath: string | undefined,
   logger: ActivityLogger,
-): Promise<Result<void, PentestError>> {
+): Promise<Result<PreflightUsage, PentestError>> {
   // 1. Repository check (free — filesystem only)
   const repoResult = await validateRepo(repoPath, logger);
   if (!repoResult.ok) {
@@ -575,5 +620,5 @@ export async function runPreflightChecks(
   }
 
   logger.info('All preflight checks passed');
-  return ok(undefined);
+  return credResult;
 }

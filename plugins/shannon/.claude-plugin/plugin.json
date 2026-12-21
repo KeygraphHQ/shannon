@@ -2,7 +2,7 @@
   "name": "shannon",
   "displayName": "Shannon",
   "version": "1.1.0",
-  "description": "Run Shannon, Keygraph's open-source AI pentester, from your coding agent. Checks prerequisites, scopes the target, starts, monitors, and stops white-box pentests of web apps and APIs you are authorized to test, then helps fix the findings. Safety rules built in.",
+  "description": "Run Shannon, Keygraph's open-source AI pentester, from your coding agent. Checks prerequisites, scopes the target, starts, monitors, and stops white-box and black-box pentests of web apps and APIs you are authorized to test, then helps fix the findings. Safety rules built in.",
   "author": {
     "name": "Keygraph",
     "email": "shannon@keygraph.io",

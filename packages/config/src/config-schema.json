@@ -27,12 +27,21 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 255,
+              "pattern": "\\S",
               "description": "Username or email for authentication"
+            },
+            "role": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "\\S",
+              "description": "What this account is in the application, such as admin or viewer. Tells the agents which privileges the account should have."
             },
             "password": {
               "type": "string",
               "minLength": 1,
               "maxLength": 255,
+              "pattern": "\\S",
               "description": "Password for authentication"
             },
             "totp_secret": {
@@ -53,6 +62,7 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 255,
+                  "pattern": "\\S",
                   "description": "Password for the email account"
                 },
                 "totp_secret": {
@@ -74,7 +84,8 @@
           "items": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 500
+            "maxLength": 500,
+            "pattern": "\\S"
           },
           "minItems": 1,
           "maxItems": 20
@@ -92,6 +103,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 500,
+              "pattern": "\\S",
               "description": "Value to match against the success condition"
             }
           },
@@ -112,6 +124,7 @@
           "items": {
             "$ref": "#/$defs/rule"
           },
+          "minItems": 1,
           "maxItems": 50
         },
         "focus": {
@@ -120,9 +133,11 @@
           "items": {
             "$ref": "#/$defs/rule"
           },
+          "minItems": 1,
           "maxItems": 50
         }
       },
+      "minProperties": 1,
       "additionalProperties": false
     },
     "agentic_sast": {
@@ -146,6 +161,7 @@
     "report": {
       "type": "object",
       "description": "Report filtering and guidance applied by the report agent.",
+      "minProperties": 1,
       "properties": {
         "min_severity": {
           "type": "string",
@@ -161,6 +177,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 500,
+          "pattern": "\\S",
           "description": "Free-text guidance to the report agent (e.g., 'Drop findings about missing security headers')."
         },
         "sarif": {
@@ -175,19 +192,49 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 1000,
+      "pattern": "\\S",
       "description": "Free-text instructions to the agent that render into every prompt."
-    },
-    "login": {
-      "type": "object",
-      "description": "Deprecated: Use 'authentication' section instead",
-      "deprecated": true
     },
     "description": {
       "type": "string",
-      "description": "Description of the target environment, its deployment context, and any information that helps guide the security assessment",
+      "description": "A short overview of the target: what it is, its stack, and the environment it runs in. Use `context` for specific notes.",
       "minLength": 1,
       "maxLength": 500,
       "pattern": "\\S"
+    },
+    "openapi": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "pattern": "\\.ya?ml$",
+      "description": "Path to an OpenAPI or Swagger spec in YAML (.yaml or .yml) for the target, relative to this config file. Black-box scans merge it with the endpoints they discover; white-box scans read the source instead and do not use it."
+    },
+    "context": {
+      "type": "array",
+      "description": "Specific background notes about the target, each a one-line summary and its details (for example, test payment cards or rate limits). Use `description` for the one-line overview.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S",
+            "description": "One line naming what the note is about"
+          },
+          "details": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "pattern": "\\S",
+            "description": "The note itself"
+          }
+        },
+        "required": ["summary", "details"],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 50
     }
   },
   "anyOf": [
@@ -198,7 +245,9 @@
     { "required": ["agentic_sast"] },
     { "required": ["exploit"] },
     { "required": ["report"] },
-    { "required": ["rules_of_engagement"] }
+    { "required": ["rules_of_engagement"] },
+    { "required": ["openapi"] },
+    { "required": ["context"] }
   ],
   "additionalProperties": false,
   "$defs": {
@@ -208,22 +257,25 @@
       "properties": {
         "description": {
           "type": "string",
+          "minLength": 1,
           "maxLength": 200,
+          "pattern": "\\S",
           "description": "Human-readable description of the rule"
         },
         "type": {
           "type": "string",
-          "enum": ["url_path", "subdomain", "domain", "method", "header", "parameter", "code_path"],
-          "description": "Type of rule (what aspect of requests or source code to match against)"
+          "enum": ["instruction", "url_path", "subdomain", "domain", "method", "header", "parameter", "code_path"],
+          "description": "Type of rule. Defaults to \"instruction\", a plain-sentence rule for the agent. The other types match an aspect of requests or source code."
         },
         "value": {
           "type": "string",
           "minLength": 1,
           "maxLength": 1000,
-          "description": "Value to match"
+          "pattern": "\\S",
+          "description": "The instruction text, or the value to match"
         }
       },
-      "required": ["type", "value"],
+      "required": ["value"],
       "additionalProperties": false
     }
   }

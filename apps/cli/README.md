@@ -4,7 +4,7 @@
 
 ### Shannon is an autonomous, AI pentester for web applications and APIs.
 
-It analyzes your source code, identifies attack paths, and executes real exploits to prove vulnerabilities before they reach production.
+It analyzes your source code, identifies attack paths, and executes real exploits to prove vulnerabilities before they reach production. No source code? It can also pentest the running application.
 
 **This package is Shannon: the full open-source agent, run locally from your command line.**
 
@@ -38,6 +38,14 @@ npx @keygraph/shannon start -u https://your-app.com -r /path/to/your-repo
 ```
 
 Shannon pulls the worker image from Docker Hub, starts the required local infrastructure, mounts the target repository read-only inside an ephemeral worker container, and writes results to a local workspace.
+
+No source code? Run a black-box scan of the running application instead. It needs no repository:
+
+```bash
+npx @keygraph/shannon start -u https://your-app.com --blackbox
+```
+
+See [Scan modes](https://github.com/KeygraphHQ/shannon/blob/main/docs/scan-modes.md) for how white-box and black-box scans compare.
 
 ## Editions
 

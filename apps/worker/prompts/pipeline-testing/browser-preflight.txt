@@ -1,0 +1,5 @@
+Return the structured verdict `{ "target_page_loaded": true, "login_page_loaded": null }` and stop.
+
+<login_page_check>
+A login URL is configured for this run, so return `{ "target_page_loaded": true, "login_page_loaded": true }` instead.
+</login_page_check>

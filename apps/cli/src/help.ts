@@ -27,7 +27,8 @@ const HELP_OPTION: readonly [string, string] = ['-h, --help', 'Show this help'];
  */
 export const START_OPTIONS: readonly (readonly [string, string])[] = [
   ['-u, --url <url>', 'Target URL (required)'],
-  ['-r, --repo <path>', 'Repository path (required)'],
+  ['-r, --repo <path>', 'Repository path (required, except for --blackbox)'],
+  ['--blackbox', 'Run a black-box DAST scan of the -u URL (no repository needed)'],
   ['-c, --config <path>', 'Configuration file (YAML)'],
   ['--models-config <path>', "pi model config (models.json) defining models pi's catalogue lacks"],
   ['-o, --output <path>', 'Copy deliverables to this directory after the run'],
@@ -51,6 +52,7 @@ const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
     examples: [
       'start -u https://example.com -r ./my-repo',
       'start -u https://example.com -r /path/to/repo -c config.yaml -w q1-audit',
+      'start -u https://example.com --blackbox -w q1-dast',
       'start -u https://example.com -r ./my-repo --follow',
       'start -u https://example.com/login --exp-php2shell',
       'start -u https://example.com -r ./my-repo -c config.yaml --validate-auth',

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "inputs": ["src/**/*.ts", "src/**/*.json", "tsconfig.json", "package.json"]
+    },
+    "check": {
+      "inputs": ["src/**/*.ts", "src/**/*.json", "tsconfig.json"]
+    }
+  }
+}

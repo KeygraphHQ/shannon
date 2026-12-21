@@ -1,0 +1,71 @@
+<reference>
+<fingerprint>
+{{whatweb}}
+</fingerprint>
+
+<recon_report>
+<application_overview>
+{{application_overview}}
+</application_overview>
+
+<authentication>
+{{authentication_summary}}
+</authentication>
+
+<feature_workflows>
+{{formatted_feature_workflows}}
+</feature_workflows>
+
+<discovered_endpoints>
+{{discovered_endpoints}}
+</discovered_endpoints>
+
+<tech_stack>
+{{tech_stack}}
+</tech_stack>
+
+<unexplored_areas>
+{{unexplored_areas}}
+</unexplored_areas>
+
+Note: Recon findings are leads, not conclusions. You must dispatch verification to confirm them.
+This includes negative claims — if recon describes a security control or mitigation in the
+application overview or authentication summary, treat this as an unverified observation, not a
+settled result. Recon does not exhaustively test security controls.
+</recon_report>
+
+<openapi>
+The endpoint list below shows all discovered API endpoints. The full OpenAPI 3.0 spec contains detailed schemas, parameters, and response data for each endpoint. **Do not read the full spec file — it will flood your context.** Always use targeted grep queries to extract only the sections you need — see examples in <how_to_query_spec> below.
+
+<endpoints>
+{{openapi_endpoints}}
+</endpoints>
+
+Full Spec Path: {{openapi_path}}
+
+<what_the_spec_contains>
+Per endpoint (path + method):
+- Query parameters: names, types, whether required
+- Path parameters: names, types (numericId, uuid, string)
+- Request body schema: full JSON structure for POST/PUT/PATCH endpoints
+- Response status codes: all observed codes (200, 401, 302, etc.)
+- Response body schema: full JSON structure of the response
+- x-unverified: true — endpoint was user-provided, not seen in traffic
+- x-source: "discovered" (seen in traffic), "user" (from config), "both"
+
+Top-level metadata:
+- x-security-metadata: observed cookies (with httpOnly/secure/sameSite flags), CORS headers, security headers (CSP, HSTS, X-Frame-Options, etc.)
+</what_the_spec_contains>
+
+<how_to_query_spec>
+- Endpoint details: `grep -A 30 '"/api/endpoint":' {{openapi_path}}`
+- Request body schema: `grep -A 20 'requestBody' {{openapi_path}}` (after finding the endpoint)
+- Query parameters: `grep -A 5 'parameters' {{openapi_path}}` (after finding the endpoint)
+- Security metadata: `grep -A 20 'x-security-metadata' {{openapi_path}}`
+- Cookie flags: `grep -A 5 'cookies' {{openapi_path}}`
+- Check if endpoint accepts input: `grep -A 15 '"/rest/products/search":' {{openapi_path}}`
+</how_to_query_spec>
+</openapi>
+
+{{memoryReferenceSection}}
+</reference>

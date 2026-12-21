@@ -24,6 +24,7 @@ import {
   executeChild,
   isCancellation,
   log,
+  patched,
   proxyActivities,
   setHandler,
   workflowInfo,
@@ -44,6 +45,14 @@ import {
   type SarifRef,
 } from '../ai/sast/types.js';
 import type { WorkflowPhase } from '../audit/safe-fields.js';
+import {
+  TARGET_DOWN_ERROR_TYPE,
+  TARGET_LIVENESS_ACTIVITY_RETRY,
+  TARGET_LIVENESS_ACTIVITY_TIMEOUT,
+  TARGET_LIVENESS_HEARTBEAT_TIMEOUT,
+  TARGET_UNREACHABLE_MID_RUN_ERROR_TYPE,
+  TARGET_UNREACHABLE_MID_RUN_MESSAGE,
+} from '../shared/target-liveness-policy.js';
 import type { AgentName, VulnType } from '../types/agents.js';
 import { ALL_AGENTS } from '../types/agents.js';
 import { ALL_VULN_CLASSES, type VulnClass } from '../types/config.js';
@@ -170,6 +179,13 @@ const authValidationActs = proxyActivities<typeof activities>({
   cancellationType: ActivityCancellationType.TRY_CANCEL,
 });
 
+const browserPreflightActs = proxyActivities<typeof activities>({
+  startToCloseTimeout: '10 minutes',
+  heartbeatTimeout: '10 minutes',
+  retry: SHORT_RETRY,
+  cancellationType: ActivityCancellationType.TRY_CANCEL,
+});
+
 // From here down, every proxied namespace mutates durable, git-checkpointed state (report
 // progress, reconciliation artifacts, finalization). They use WAIT_CANCELLATION_COMPLETED so a
 // cancelled scan lets an in-flight write finish cleanly instead of racing a mid-commit abort;
@@ -203,6 +219,68 @@ const seedMiscellaneousActs = proxyActivities<Pick<ReconciliationActivityRegistr
   },
   cancellationType: ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
 });
+
+// One long-running activity probes the target and runs its own retries, so healthy probes add
+// nothing to history. TRY_CANCEL: the agents finishing need not wait for it to notice the cancel.
+const livenessActs = proxyActivities<typeof activities>({
+  startToCloseTimeout: TARGET_LIVENESS_ACTIVITY_TIMEOUT,
+  heartbeatTimeout: TARGET_LIVENESS_HEARTBEAT_TIMEOUT,
+  retry: TARGET_LIVENESS_ACTIVITY_RETRY,
+  cancellationType: ActivityCancellationType.TRY_CANCEL,
+});
+
+/** Whether the liveness activity ended because the target stayed down, rather than for a reason of its own. */
+function isTargetDown(error: unknown): boolean {
+  let current: unknown = error;
+  while (current instanceof Error) {
+    if (current instanceof ApplicationFailure && current.type === TARGET_DOWN_ERROR_TYPE) return true;
+    current = current.cause;
+  }
+  return false;
+}
+
+/**
+ * Runs `work` while a liveness check watches the target. When the target stays down through every
+ * retry, the work is cancelled and the run fails with TargetUnreachableMidRunError. A liveness
+ * activity that ends for any other reason, such as its worker restarting too often, only stops
+ * the check.
+ */
+async function runWhileTargetAnswers<T>(targetUrl: string, work: () => Promise<T>): Promise<T> {
+  let targetLost = false;
+  const workScope = new CancellationScope();
+  const watchScope = new CancellationScope();
+  const watching = watchScope.run(async () => {
+    try {
+      await livenessActs.watchTargetLiveness(targetUrl);
+    } catch (error) {
+      if (isCancellation(error)) return;
+      if (isTargetDown(error)) {
+        log.warn('Target stopped responding; stopping the pentest');
+        targetLost = true;
+        workScope.cancel();
+        return;
+      }
+      log.warn('Target liveness check stopped', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+
+  const targetUnreachable = () =>
+    ApplicationFailure.nonRetryable(TARGET_UNREACHABLE_MID_RUN_MESSAGE, TARGET_UNREACHABLE_MID_RUN_ERROR_TYPE);
+  try {
+    const result = await workScope.run(work);
+    // Work that absorbs its own cancellation, like the per-class pipelines, can still resolve.
+    if (targetLost) throw targetUnreachable();
+    return result;
+  } catch (error) {
+    if (targetLost) throw targetUnreachable();
+    throw error;
+  } finally {
+    watchScope.cancel();
+    await watching;
+  }
+}
 
 const MAX_NON_FATAL_FAILURES = 32;
 
@@ -612,6 +690,27 @@ export async function pentestPipeline(input: PipelineInput): Promise<PipelineSta
       startedAt: startedAt as number,
       durationMs: durationMs as number,
       ...(status === 'failed' && { error: OPERATION_FAILURE }),
+    };
+  }
+
+  /**
+   * Count a preflight check's model usage in the run's total cost. An activity result from before
+   * this usage was returned carries none, so it records nothing.
+   */
+  function recordPreflightUsage(
+    key: 'preflight' | 'preflight:cyber-access',
+    usage: { costUsd: number; inputTokens: number; outputTokens: number; numTurns: number } | undefined | void,
+  ): void {
+    if (!usage) return;
+    state.operationalMetrics[key] = {
+      durationMs: 0,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costUsd: usage.costUsd,
+      numTurns: usage.numTurns,
+      usageComplete: true,
     };
   }
 
@@ -1373,11 +1472,15 @@ export async function pentestPipeline(input: PipelineInput): Promise<PipelineSta
 
     state.currentPhase = 'preflight';
     state.currentAgent = null;
-    await runOperation('preflight', 'Preflight', () => preflightActs.runPreflightValidation(activityInput));
+    const preflightUsage = await runOperation('preflight', 'Preflight', () =>
+      preflightActs.runPreflightValidation(activityInput),
+    );
+    recordPreflightUsage('preflight', preflightUsage);
     if (!authOnly) {
       const startedAt = startOperation('cyber-access', 'Cyber access verification');
       try {
         const verification = await preflightActs.runCyberAccessVerification(activityInput);
+        recordPreflightUsage('preflight:cyber-access', verification.usage);
         if (verification.gated) {
           completeOperation('cyber-access', 'Cyber access verification', startedAt);
         } else {
@@ -1398,6 +1501,17 @@ export async function pentestPipeline(input: PipelineInput): Promise<PipelineSta
     }
 
     await preflightActs.syncPlaywrightStealthConfig(activityInput);
+
+    // === Browser Preflight ===
+    // Load the target (and login) page in the agents' browser before any agent depends on it.
+    // Histories that started before the browser preflight existed never ran it.
+    if (patched('browser-preflight')) {
+      state.currentPhase = 'browser-preflight';
+      state.currentAgent = 'browser-preflight';
+      const preflightMetrics = await browserPreflightActs.runBrowserPreflightCheck(activityInput);
+      if (preflightMetrics) state.agentMetrics['browser-preflight'] = preflightMetrics;
+      state.currentAgent = null;
+    }
 
     state.currentPhase = 'auth-validation';
     state.currentAgent = 'validate-authentication';
@@ -1437,32 +1551,36 @@ export async function pentestPipeline(input: PipelineInput): Promise<PipelineSta
         const settled = await settlement;
         if (settled.outcome === 'cancelled') throw settled.error;
       }
-      await runSequentialPhase('pre-recon', 'pre-recon', a.runPreReconAgent);
-      await runSequentialPhase('recon', 'recon', a.runReconAgent);
+      // Agent phases run under a target-liveness check; reporting reads deliverables only, so a
+      // target that drops after exploitation does not cost the report.
+      await runWhileTargetAnswers(input.webUrl, async () => {
+        await runSequentialPhase('pre-recon', 'pre-recon', a.runPreReconAgent);
+        await runSequentialPhase('recon', 'recon', a.runReconAgent);
 
-      state.currentPhase = 'vulnerability-exploitation';
-      state.currentAgent = 'pipelines';
-      await deterministicActs.logPhaseTransition(activityInput, 'vulnerability-exploitation', 'start');
-      const classLanes = buildPipelineConfigs().map(
-        (config) => () => runVulnExploitPipeline(config.vulnType, config.runVuln, config.runExploit, settlement),
-      );
-      // Queued last: it waits on the SARIF settlement, so it should not hold a slot while waiting.
-      const miscellaneousLane = async (): Promise<undefined> => {
-        await runMiscellaneousExploitLane(settlement);
-        return undefined;
-      };
-      const laneResults = await runWithConcurrencyLimit<VulnExploitPipelineResult | undefined>(
-        [...classLanes, miscellaneousLane],
-        input.maxConcurrency ?? PIPELINE_LANE_COUNT,
-      );
-      // The miscellaneous lane only rejects on cancellation, which must propagate.
-      const miscellaneousResult = laneResults[laneResults.length - 1];
-      if (miscellaneousResult?.status === 'rejected') throw miscellaneousResult.reason;
-      aggregatePipelineResults(laneResults.slice(0, -1) as PromiseSettledResult<VulnExploitPipelineResult>[]);
-      if (state.failedPipelines.length > 0) {
-        activityInput.failedClasses = state.failedPipelines.map((failure) => failure.vulnType);
-      }
-      await deterministicActs.logPhaseTransition(activityInput, 'vulnerability-exploitation', 'complete');
+        state.currentPhase = 'vulnerability-exploitation';
+        state.currentAgent = 'pipelines';
+        await deterministicActs.logPhaseTransition(activityInput, 'vulnerability-exploitation', 'start');
+        const classLanes = buildPipelineConfigs().map(
+          (config) => () => runVulnExploitPipeline(config.vulnType, config.runVuln, config.runExploit, settlement),
+        );
+        // Queued last: it waits on the SARIF settlement, so it should not hold a slot while waiting.
+        const miscellaneousLane = async (): Promise<undefined> => {
+          await runMiscellaneousExploitLane(settlement);
+          return undefined;
+        };
+        const laneResults = await runWithConcurrencyLimit<VulnExploitPipelineResult | undefined>(
+          [...classLanes, miscellaneousLane],
+          input.maxConcurrency ?? PIPELINE_LANE_COUNT,
+        );
+        // The miscellaneous lane only rejects on cancellation, which must propagate.
+        const miscellaneousResult = laneResults[laneResults.length - 1];
+        if (miscellaneousResult?.status === 'rejected') throw miscellaneousResult.reason;
+        aggregatePipelineResults(laneResults.slice(0, -1) as PromiseSettledResult<VulnExploitPipelineResult>[]);
+        if (state.failedPipelines.length > 0) {
+          activityInput.failedClasses = state.failedPipelines.map((failure) => failure.vulnType);
+        }
+        await deterministicActs.logPhaseTransition(activityInput, 'vulnerability-exploitation', 'complete');
+      });
     }
 
     await finalizeReportPipeline();

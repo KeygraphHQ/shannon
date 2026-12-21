@@ -27,7 +27,7 @@ Filesystem:
 Read `.gitignore` and run `git ls-files --others --ignored --exclude-standard --directory` to identify excluded paths. To check a specific file, use `git ls-files <filepath>` — output means tracked, empty means untracked. Only flag tracked files as vulnerabilities. Untracked files relevant to security (e.g., secrets, credentials, sensitive configs) may be noted as informational.
 </critical>
 
-{{DESCRIPTION}}
+{{TARGET_BACKGROUND}}
 
 <scope>
 Downstream vulnerability analysis will cover these classes: {{VULN_CLASSES_TESTED}}.

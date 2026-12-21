@@ -1,6 +1,6 @@
 # AI Providers
 
-One model runs the entire scan — pre-recon, recon, vulnerability analysis, exploitation, and reporting. A single setting names both the provider and the model:
+One model runs the entire scan — pre-recon, recon, vulnerability analysis, exploitation, and reporting in a white-box scan, and every agent in a black-box scan. A single setting names both the provider and the model:
 
 ```bash
 export SHANNON_AI_MODEL=<provider>:<model-id>

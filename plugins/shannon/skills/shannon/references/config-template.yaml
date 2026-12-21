@@ -1,19 +1,25 @@
 # Shannon scan configuration template.
 # Copy this file OUTSIDE the target repository (for example ~/.shannon/configs/<workspace>.yaml),
 # fill it in, and pass it with: npx @keygraph/shannon@latest start -u <url> -r <repo> -c <this-file>
+# For a black-box scan (no source code), use --blackbox instead of -r <repo>.
 # Do not commit a filled-in copy. Use a dedicated test account, never a real person's login.
 # Full reference: the "Configuration" section of llms-full.txt in this folder.
 
 # What the target is and where it runs (optional, max 500 characters).
 description: "<one sentence: stack, environment (local / staging), anything the agents should know>"
 
-# Every scan runs all five classes: injection, xss, auth, authz, ssrf. There is no setting to narrow that.
+# Specific background notes, each a one-line summary plus details (optional).
+# context:
+#   - summary: "Payments run in Stripe test mode"
+#     details: "Checkout uses Stripe test keys, so card 4242 4242 4242 4242 works."
 
-# Agentic static analysis before the pentest (optional, default off). Adds model time and cost.
+# Every white-box scan runs all five classes: injection, xss, auth, authz, ssrf. There is no setting to narrow that.
+
+# Agentic static analysis before the pentest (optional, default off). Adds model time and cost. White-box only.
 # agentic_sast:
 #   enabled: "true"
 
-# Analysis only, no exploitation (optional, default "true").
+# Analysis only, no exploitation (optional, default "true"). White-box only.
 # exploit: "false"
 
 # Free-form rules of engagement for the analysis and exploitation agents (optional).
@@ -22,12 +28,16 @@ description: "<one sentence: stack, environment (local / staging), anything the 
 #   - Throttle to under 5 requests per second per endpoint; back off 60s on any 429.
 #   - Use placeholders like [order_id] in deliverables; no real data values.
 
-# Remove this whole block for an unauthenticated scan.
+# OpenAPI spec for the target, relative to this file (optional, YAML). Black-box only.
+# openapi: ./openapi.yaml
+
+# Remove this whole block for an unauthenticated scan. Black-box scans require login_flow.
 authentication:
   login_type: form                       # form | sso | api | basic
   login_url: "<https://target/login>"
   credentials:
     username: "<TEST_ACCOUNT_USERNAME>"  # the user types the real value into the file
+    # role: "<admin | viewer | ...>"  # optional: the account's role in the app
     password: "<TEST_ACCOUNT_PASSWORD>"  # the user types the real value into the file
     # totp_secret: "<BASE32_TOTP_SECRET>"
     # email_login:                       # only for magic-link or email-OTP flows
@@ -43,9 +53,12 @@ authentication:
     type: url_contains                   # url_contains | url_equals_exactly | element_present | text_contains
     value: "<path seen only after login, such as /dashboard>"
 
-# Rule types: url_path, subdomain, domain, method, header, parameter, code_path (repo-relative glob).
+# Rule types: instruction (the default when type is omitted), url_path, subdomain, domain, method,
+# header, parameter, code_path (repo-relative glob, white-box only).
 rules:
   avoid:
+    # A rule with no type is a plain-sentence instruction the agent follows as written.
+    - value: "Do not submit the contact form; it emails real staff"
     - description: "Skip logout so the session stays alive"
       type: url_path
       value: "/logout"

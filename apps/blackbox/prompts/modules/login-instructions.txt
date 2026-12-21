@@ -1,0 +1,17 @@
+<login_instructions>
+## Custom Authentication — Follow These Steps Exactly
+
+You MUST follow the login flow below. Do NOT try alternative methods (GraphQL mutations, API endpoints, dev backdoors, magic links). The flow below is the ONLY way to authenticate.
+
+**SCOPE EXCEPTION:** During login, if the flow requires interacting with an external login page (e.g., accounts.google.com for SSO), you ARE allowed to do so. Once authentication completes and you are redirected back to the application, resume normal scope restrictions.
+
+{{credentialFlows}}
+
+**Success Verification:**
+After completing the login flow, verify: {{successCondition}}
+
+If login fails:
+- Do NOT try alternative authentication methods
+- Report the failure in auth_status with specific details (which step failed, what error appeared)
+- The flow above is the ONLY supported authentication method
+</login_instructions>

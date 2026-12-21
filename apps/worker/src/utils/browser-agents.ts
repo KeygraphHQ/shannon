@@ -8,8 +8,8 @@
  * Agents that drive a live browser via the playwright-cli skill. These get the
  * skill registered through pi's `skillsOverride`.
  *
- * `validate-authentication` is not an AgentName in the main pipeline graph but
- * runs the same executor, so it is included by string.
+ * `browser-preflight` and `validate-authentication` are not AgentNames in the
+ * main pipeline graph but run the same executor, so they are included by string.
  */
 export const BROWSER_AGENTS: ReadonlySet<string> = new Set([
   'recon',
@@ -23,6 +23,7 @@ export const BROWSER_AGENTS: ReadonlySet<string> = new Set([
   'auth-exploit',
   'ssrf-exploit',
   'authz-exploit',
+  'browser-preflight',
   'validate-authentication',
   'verify-exploit',
 ]);

@@ -29,16 +29,19 @@ WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
 COPY apps/worker/package.json ./apps/worker/
 COPY apps/cli/package.json ./apps/cli/
+COPY apps/blackbox/package.json ./apps/blackbox/
+COPY packages/config/package.json ./packages/config/
 
 RUN pnpm install --frozen-lockfile
 
 COPY . .
 
-# Build worker. CLI not needed in Docker
-RUN pnpm --filter @shannon/worker run build
+# Build the pentest worker and the blackbox engine (the `...` suffix builds each one's workspace
+# dependencies first). CLI not needed.
+RUN pnpm turbo run build --filter=@shannon/worker... --filter=@shannon/blackbox...
 
 # Production-only deps (pnpm recommends install --prod over prune in monorepos)
-RUN rm -rf node_modules apps/*/node_modules && pnpm install --frozen-lockfile --prod
+RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules && pnpm install --frozen-lockfile --prod
 
 # Runtime stage - Minimal production image
 FROM cgr.dev/chainguard/wolfi-base:latest AS runtime
@@ -53,6 +56,8 @@ RUN apk update && apk add --no-cache \
     git \
     bash \
     curl \
+    # JSON querying from agent bash (recon, OpenAPI, memory)
+    jq \
     ca-certificates \
     shadow \
     # Typst tarball decompression
@@ -94,6 +99,34 @@ RUN case "$(uname -m)" in \
     cd / && rm -rf /tmp/typst-dl && \
     typst --version
 
+# mitmproxy (mitmdump) for DAST traffic capture to HAR
+ARG MITMPROXY_VERSION=12.2.1
+RUN case "$(uname -m)" in \
+      x86_64) MITM_ARCH=linux-x86_64 ;; \
+      aarch64) MITM_ARCH=linux-aarch64 ;; \
+      *) echo "unsupported arch $(uname -m)" && exit 1 ;; \
+    esac && \
+    curl -fsSL "https://downloads.mitmproxy.org/${MITMPROXY_VERSION}/mitmproxy-${MITMPROXY_VERSION}-${MITM_ARCH}.tar.gz" -o /tmp/mitmproxy.tar.gz && \
+    tar --no-same-owner -xzf /tmp/mitmproxy.tar.gz -C /usr/local/bin mitmdump && \
+    chmod +x /usr/local/bin/mitmdump && \
+    rm /tmp/mitmproxy.tar.gz && \
+    mitmdump --version
+
+# WhatWeb (web fingerprinting) for recon
+ARG WHATWEB_VERSION=v0.6.4
+RUN apk add --no-cache ruby-3.3 ruby-3.3-dev && \
+    git clone --depth 1 --branch "${WHATWEB_VERSION}" https://github.com/urbanadventurer/WhatWeb.git /opt/whatweb && \
+    cd /opt/whatweb && \
+    (sed -i 's/^gem .json.*$/gem "json_pure"/' Gemfile || true) && \
+    gem install bundler --no-document && \
+    bundle config set --local path /opt/whatweb/vendor/bundle && \
+    bundle config set without 'development test' && \
+    bundle install && \
+    gem install addressable --no-document && \
+    printf '#!/usr/bin/env bash\nexec /opt/whatweb/whatweb "$@"\n' > /usr/local/bin/whatweb && \
+    chmod +x /usr/local/bin/whatweb && \
+    whatweb --version
+
 # Create non-root user
 RUN addgroup -g 1001 pentest && \
     adduser -u 1001 -G pentest -s /bin/bash -D pentest
@@ -111,6 +144,10 @@ COPY --from=builder /app/package.json /app/pnpm-workspace.yaml /app/pnpm-lock.ya
 COPY --from=builder /app/node_modules /app/node_modules
 COPY --from=builder /app/apps/worker /app/apps/worker
 COPY --from=builder /app/apps/cli/package.json /app/apps/cli/package.json
+# Blackbox engine (dist + prompts + resources + node_modules)
+COPY --from=builder /app/apps/blackbox /app/apps/blackbox
+# Shared scan config package (schema + validation), loaded by both engines at runtime
+COPY --from=builder /app/packages/config /app/packages/config
 
 # Third-party license and notice material travels with the distributed image
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/licenses/shannon/
@@ -127,6 +164,13 @@ RUN ln -s /app/apps/worker/dist/scripts/generate-totp.js /usr/local/bin/generate
     chmod +x /app/apps/worker/dist/scripts/generate-totp.js && \
     ln -s /app/apps/worker/dist/scripts/set-report-meta.js /usr/local/bin/set-report-meta && \
     chmod +x /app/apps/worker/dist/scripts/set-report-meta.js
+
+# Black-box CLI tools; the black-box worker puts this directory first on PATH.
+RUN mkdir -p /app/apps/blackbox/.bin && \
+    for tool in generate-totp crack-jwt set-report-meta; do \
+      chmod +x "/app/apps/blackbox/dist/scripts/${tool}.js" && \
+      ln -s "/app/apps/blackbox/dist/scripts/${tool}.js" "/app/apps/blackbox/.bin/${tool}"; \
+    done
 
 # Create directories for session data and ensure proper permissions
 RUN mkdir -p /app/sessions /app/repos /app/workspaces && \

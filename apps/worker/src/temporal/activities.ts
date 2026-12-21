@@ -38,6 +38,7 @@ import {
   TYPST_TEMPLATE,
 } from '../paths.js';
 import { getAgentGitPaths } from '../services/agent-git-paths.js';
+import { runBrowserPreflight } from '../services/browser-preflight.js';
 import { compactReportFindings as compactReportFindingsService } from '../services/compaction-core.js';
 import { getContainer, getOrCreateContainer, removeContainer } from '../services/container.js';
 import {
@@ -56,7 +57,7 @@ import { ExploitationCheckerService } from '../services/exploitation-checker.js'
 import { renderFindingsFromQueues } from '../services/findings-renderer.js';
 import { executeGitCommandWithRetry } from '../services/git-manager.js';
 import { pdfProvenanceIsCurrent } from '../services/pdf-renderer.js';
-import { runPreflightChecks } from '../services/preflight.js';
+import { type PreflightUsage, runPreflightChecks } from '../services/preflight.js';
 import { formatVulnClassScope } from '../services/prompt-manager.js';
 import type { ExploitationDecision, VulnType } from '../services/queue-validation.js';
 import {
@@ -122,6 +123,9 @@ import type {
   ResumeState,
   SurfaceReportActivityResult,
 } from './shared.js';
+
+/** Watches the target while agents run; the workflow stops the run when it stays down. */
+export { watchTargetLiveness } from '../shared/target-liveness.js';
 
 // Max lengths to prevent Temporal protobuf buffer overflow
 const MAX_ERROR_MESSAGE_LENGTH = 2000;
@@ -833,7 +837,7 @@ export async function runReportAgent(input: ActivityInput, exploit: boolean): Pr
  *
  * NOT using runAgentActivity — preflight doesn't run a full analysis agent.
  */
-export async function runPreflightValidation(input: ActivityInput): Promise<void> {
+export async function runPreflightValidation(input: ActivityInput): Promise<PreflightUsage> {
   const startTime = Date.now();
   const attemptNumber = Context.current().info.attempt;
 
@@ -870,6 +874,7 @@ export async function runPreflightValidation(input: ActivityInput): Promise<void
     }
 
     logger.info('Preflight validation passed');
+    return result.value;
   } catch (error) {
     if (error instanceof ApplicationFailure) {
       throw error;
@@ -955,7 +960,9 @@ function daybreakFailure(
  * Returns `{ gated }` — true only for a provider that actually gates security workloads, so the
  * caller records the cyber-access stage for those alone (a non-gated provider ran a no-op check).
  */
-export async function runCyberAccessVerification(_input: ActivityInput): Promise<{ gated: boolean }> {
+export async function runCyberAccessVerification(
+  _input: ActivityInput,
+): Promise<{ gated: boolean; usage?: PreflightUsage }> {
   const startTime = Date.now();
   const attemptNumber = Context.current().info.attempt;
 
@@ -1002,7 +1009,7 @@ export async function runCyberAccessVerification(_input: ActivityInput): Promise
 
   if (result.error !== undefined) {
     logger.info(`Cyber access verification: ${result.providerId} inconclusive (${result.error.slice(0, 200)})`);
-    return { gated: true };
+    return { gated: true, ...cyberProbeUsage(result) };
   }
 
   if (result.response?.stopReason === 'error') {
@@ -1013,7 +1020,7 @@ export async function runCyberAccessVerification(_input: ActivityInput): Promise
     // Gate only on a confirmed cyber decline; any other errored turn is inconclusive.
     if (!isCyberSafeguardDecline(result.providerId, result.response)) {
       logger.info(`Cyber access verification: ${result.providerId} inconclusive (errored turn, not a cyber decline)`);
-      return { gated: true };
+      return { gated: true, ...cyberProbeUsage(result) };
     }
 
     // Gate with the provider-specific type (for the CLI guidance), bounded message.
@@ -1027,7 +1034,106 @@ export async function runCyberAccessVerification(_input: ActivityInput): Promise
 
   const structured = result.structuredOutput !== undefined ? result.structuredValid : 'none';
   logger.info(`Cyber access verification: ${result.providerId} OK (structured=${structured})`);
-  return { gated: true };
+  return { gated: true, ...cyberProbeUsage(result) };
+}
+
+/** The model usage of the cyber-access prompt, when it reached the provider. */
+function cyberProbeUsage(result: CyberAccessResult): { usage?: PreflightUsage } {
+  const usage = result.response?.usage;
+  if (usage === undefined) return {};
+  return {
+    usage: {
+      costUsd: usage.cost?.total ?? 0,
+      inputTokens: usage.input ?? 0,
+      outputTokens: usage.output ?? 0,
+      numTurns: 1,
+    },
+  };
+}
+
+/**
+ * Browser preflight activity. Loads the target page (and the login page when one is
+ * configured) in the same browser the agents use. A page that does not load fails the run
+ * non-retryably with TargetPageNotLoadedError or LoginPageNotLoadedError, instead of letting
+ * every browser agent after it stall on the same page.
+ */
+export async function runBrowserPreflightCheck(input: ActivityInput): Promise<AgentMetrics> {
+  const startTime = Date.now();
+  const attemptNumber = Context.current().info.attempt;
+
+  const heartbeatInterval = setInterval(() => {
+    const elapsed = Math.floor((Date.now() - startTime) / 1000);
+    heartbeat({ phase: 'browser-preflight', elapsedSeconds: elapsed, attempt: attemptNumber });
+  }, HEARTBEAT_INTERVAL_MS);
+
+  try {
+    const logger = createActivityLogger();
+
+    const sessionMetadata = buildSessionMetadata(input);
+    const container = getOrCreateContainer(input.workflowId, sessionMetadata, buildContainerConfig(input));
+    const configResult = await container.configLoader.loadOptional(input.configPath, undefined, input.configYAML);
+    if (isErr(configResult)) {
+      // runPreflightValidation already validated parsing, so this is unexpected.
+      logger.warn(`runBrowserPreflightCheck: config load failed unexpectedly: ${configResult.error.message}`);
+    }
+    const distributedConfig = isErr(configResult) ? null : configResult.value;
+
+    const auditSession = new AuditSession(sessionMetadata);
+    await auditSession.initialize(input.workflowId);
+
+    const result = await runBrowserPreflight({
+      distributedConfig,
+      repoPath: input.repoPath,
+      webUrl: input.webUrl,
+      logger,
+      auditSession,
+      attemptNumber,
+      ...(input.deliverablesSubdir !== undefined && { deliverablesSubdir: input.deliverablesSubdir }),
+      ...(input.promptDir !== undefined && { promptDir: input.promptDir }),
+      ...(input.pipelineTestingMode !== undefined && { pipelineTestingMode: input.pipelineTestingMode }),
+      cancellationSignal: Context.current().cancellationSignal,
+    });
+
+    if (isErr(result)) {
+      const classified = classifyErrorForTemporal(result.error);
+      const message = truncateErrorMessage(result.error.message);
+      const ctx = result.error.context;
+      const details = [
+        {
+          phase: 'browser-preflight',
+          attemptNumber,
+          elapsed: Date.now() - startTime,
+          ...(ctx.url !== undefined && { url: ctx.url }),
+          ...(ctx.failureDetail !== undefined && { failureDetail: ctx.failureDetail }),
+        },
+      ];
+
+      const failure = classified.retryable
+        ? ApplicationFailure.create({ message, type: classified.type, details })
+        : ApplicationFailure.nonRetryable(message, classified.type, details);
+      truncateStackTrace(failure);
+      throw failure;
+    }
+
+    return result.value;
+  } catch (error) {
+    if (error instanceof ApplicationFailure) {
+      throw error;
+    }
+
+    const classified = classifyErrorForTemporal(error);
+    const rawMessage = error instanceof Error ? error.message : String(error);
+    const message = truncateErrorMessage(rawMessage);
+    const details = [{ phase: 'browser-preflight', attemptNumber, elapsed: Date.now() - startTime }];
+
+    const failure = classified.retryable
+      ? ApplicationFailure.create({ message, type: classified.type, details })
+      : ApplicationFailure.nonRetryable(message, classified.type, details);
+    truncateStackTrace(failure);
+    throw failure;
+  } finally {
+    clearInterval(heartbeatInterval);
+  }
 }
 
 /**
@@ -1548,21 +1654,27 @@ export async function surfaceReportOutputs(input: ActivityInput): Promise<Surfac
     verifiedProvenance = storedProvenance;
   }
 
-  const customerDir =
-    input.customerOutputRoute === 'mounted'
-      ? '/app/output'
-      : generateAuditPath({ id: input.sessionId, webUrl: input.webUrl, repoPath: input.repoPath });
-  const result = await surfaceReportOutputsService({
-    deliverablesDir: deliverablesPath,
-    customerDir,
-    logger: createActivityLogger(),
-    pdfVerification: { canonicalReportSha256, provenance: verifiedProvenance },
-  });
-  return {
-    surfaced: result.surfaced,
-    removedStale: result.removedStale,
-    warningCount: result.warnings.length,
-  };
+  // The workspace root always holds the customer copy; a mounted -o folder gets a second copy.
+  const customerDirs = [generateAuditPath({ id: input.sessionId, webUrl: input.webUrl, repoPath: input.repoPath })];
+  if (input.customerOutputRoute === 'mounted') {
+    customerDirs.push('/app/output');
+  }
+
+  const surfaced: string[] = [];
+  const removedStale: string[] = [];
+  let warningCount = 0;
+  for (const customerDir of customerDirs) {
+    const result = await surfaceReportOutputsService({
+      deliverablesDir: deliverablesPath,
+      customerDir,
+      logger: createActivityLogger(),
+      pdfVerification: { canonicalReportSha256, provenance: verifiedProvenance },
+    });
+    surfaced.push(...result.surfaced);
+    removedStale.push(...result.removedStale);
+    warningCount += result.warnings.length;
+  }
+  return { surfaced, removedStale, warningCount };
 }
 
 /**

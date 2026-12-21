@@ -10,7 +10,7 @@ import { ErrorCode, type PentestErrorType } from '../types/errors.js';
 export const WORKFLOW_PHASES = ['pre-recon', 'recon', 'vulnerability-exploitation', 'reporting'] as const;
 export type WorkflowPhase = (typeof WORKFLOW_PHASES)[number];
 
-export const LOGGABLE_AGENT_NAMES = [...ALL_AGENTS, 'validate-authentication'] as const;
+export const LOGGABLE_AGENT_NAMES = [...ALL_AGENTS, 'browser-preflight', 'validate-authentication'] as const;
 export type LoggableAgentName = (typeof LOGGABLE_AGENT_NAMES)[number];
 
 /** A log-safe error rendering: a known code paired with one of the fixed, generic messages below. */
@@ -32,6 +32,8 @@ const SAFE_ERROR_MESSAGES: Readonly<Record<ErrorCode, string>> = {
   [ErrorCode.DELIVERABLE_NOT_FOUND]: 'The agent did not produce the required result.',
   [ErrorCode.REPO_NOT_FOUND]: 'The repository could not be opened.',
   [ErrorCode.TARGET_UNREACHABLE]: 'The target could not be reached.',
+  [ErrorCode.TARGET_PAGE_NOT_LOADED]: 'The target page did not load in the browser.',
+  [ErrorCode.LOGIN_PAGE_NOT_LOADED]: 'The login page did not load in the browser.',
   [ErrorCode.AUTH_FAILED]: 'Authentication validation failed.',
   [ErrorCode.AUTH_LOGIN_FAILED]: 'The configured login could not be completed.',
   [ErrorCode.MODEL_NOT_FOUND]:

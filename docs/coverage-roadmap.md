@@ -2,13 +2,24 @@
 
 Shannon focuses on exploitable findings that can be validated against a running application.
 
-## Current Shannon Coverage
+## White-Box Coverage
+
+[White-box scans](scan-modes.md#white-box-scans) read the source code and test the running application for:
 
 - Broken Authentication
 - Broken Authorization
 - Injection
 - Cross-Site Scripting
 - Server-Side Request Forgery
+
+## Black-Box Coverage
+
+[Black-box scans](scan-modes.md#black-box-scans) test the running application without its source code. They cover:
+
+- Broken access control, including IDOR, privilege escalation, SSRF, CSRF, and token manipulation
+- Injection, including cross-site scripting
+- Authentication failures
+- Known vulnerabilities in the technologies the scan fingerprints
 
 ## Reporting Philosophy
 

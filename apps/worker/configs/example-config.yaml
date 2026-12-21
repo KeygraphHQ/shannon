@@ -4,6 +4,11 @@
 # Description of the target environment (optional, max 500 chars)
 description: "Next.js e-commerce app on PostgreSQL. Local dev environment — .env files contain local-only credentials, not deployed to production."
 
+# Specific background notes, each a one-line summary plus details (optional).
+# context:
+#   - summary: "Payments run in Stripe test mode"
+#     details: "Checkout uses Stripe test keys, so card 4242 4242 4242 4242 works."
+
 # Every scan runs all five vulnerability classes: injection, xss, auth, authz, and ssrf.
 # There is no setting to narrow that.
 
@@ -36,6 +41,7 @@ authentication:
   login_url: "https://example.com/login"
   credentials:
     username: "testuser"
+    role: "admin"  # Optional: what this account is in the app, so agents know its expected privileges
     password: "testpassword"
     totp_secret: "JBSWY3DPEHPK3PXP"  # Optional TOTP secret for 2FA
   
@@ -58,8 +64,12 @@ authentication:
     value: "/dashboard"
 
 rules:
-  # Supported types: url_path, subdomain, domain, method, header, parameter, code_path
+  # A rule with no type is an instruction: a plain sentence the agent follows as written.
+  # Typed rules match one aspect of a request or of the source:
+  # url_path, subdomain, domain, method, header, parameter, code_path.
   avoid:
+    - value: "Do not submit the contact form; it emails real staff"
+
     - description: "Do not test the marketing site subdomain"
       type: subdomain
       value: "www"

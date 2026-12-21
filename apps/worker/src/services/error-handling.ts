@@ -350,6 +350,13 @@ function classifyByErrorCode(
     case ErrorCode.TARGET_UNREACHABLE:
       return { type: 'InvalidTargetError', retryable: false };
 
+    // A page that does not render in the browser blocks every browser agent after it.
+    case ErrorCode.TARGET_PAGE_NOT_LOADED:
+      return { type: 'TargetPageNotLoadedError', retryable: false };
+
+    case ErrorCode.LOGIN_PAGE_NOT_LOADED:
+      return { type: 'LoginPageNotLoadedError', retryable: false };
+
     default:
       return { type: 'UnknownError', retryable: retryableFromError };
   }
