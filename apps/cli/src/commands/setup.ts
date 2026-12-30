@@ -49,6 +49,15 @@ const MODEL_SUGGESTIONS: Readonly<Record<CuratedProviderId, readonly string[]>> 
   'amazon-bedrock': ['us.anthropic.claude-sonnet-4-6', 'us.anthropic.claude-opus-4-8', 'us.anthropic.claude-opus-4-7'],
 };
 
+/** Approval each provider asks of security testers and where to apply, shown above its key prompt. */
+const CYBER_ACCESS_NOTICE: Readonly<Record<'anthropic' | 'openai', readonly string[]>> = {
+  anthropic: [
+    'Anthropic may block security scans until you complete its cyber verification.',
+    'https://support.claude.com/en/articles/14604842-cyber-verification-program',
+  ],
+  openai: ['OpenAI requires Daybreak access for security scans.', 'https://chatgpt.com/cyber'],
+};
+
 /** Placeholder shown in the free-text model ID prompt, per curated provider. */
 const MODEL_ID_PLACEHOLDER: Readonly<Record<CuratedProviderId, string>> = {
   anthropic: 'claude-sonnet-4-6',
@@ -139,6 +148,7 @@ async function setupProvider(provider: CuratedProviderId): Promise<ShannonConfig
     case 'anthropic':
       return setupAnthropic();
     case 'openai':
+      showCyberAccessNotice('openai');
       return { openai: { api_key: await promptSecret('Enter your OpenAI API key') } };
     case 'xai':
       return { xai: { api_key: await promptSecret('Enter your xAI API key') } };
@@ -185,6 +195,8 @@ async function setupAnthropic(): Promise<ShannonConfig> {
     ],
   });
   if (p.isCancel(authMethod)) return cancelAndExit();
+
+  showCyberAccessNotice('anthropic');
 
   if (authMethod === 'oauth') {
     const token = await promptSecret('Enter your OAuth token');
@@ -245,6 +257,7 @@ async function setupGateway(): Promise<GatewaySetup> {
   });
   if (p.isCancel(baseUrl)) return cancelAndExit();
 
+  showCyberAccessNotice(provider);
   const authToken = await promptSecret('Enter the auth token for the endpoint');
   const config: ShannonConfig =
     provider === 'anthropic' ? { anthropic: { api_key: authToken } } : { openai: { api_key: authToken } };
@@ -316,6 +329,11 @@ async function promptModelId(provider: string, placeholder?: string): Promise<st
 }
 
 // === Helpers ===
+
+/** Reminder to get the provider's cyber approval before scanning. */
+function showCyberAccessNotice(provider: 'anthropic' | 'openai'): void {
+  p.log.warn(CYBER_ACCESS_NOTICE[provider].join('\n'));
+}
 
 /**
  * Optional endpoint override. Empty input means the provider's default endpoint;
