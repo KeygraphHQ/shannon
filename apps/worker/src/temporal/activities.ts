@@ -1146,21 +1146,17 @@ export async function initDeliverableGit(input: ActivityInput): Promise<void> {
 }
 
 /**
- * Drop a stealth cli.config.json into the repo's .playwright/ directory so
- * `playwright-cli open` auto-loads anti-detection defaults from the agent's
- * cwd (disables the Blink AutomationControlled flag, drops the
- * --enable-automation default, and overrides the HeadlessChrome user agent).
+ * Drop a stealth cli.config.json into ~/.playwright/ so every `playwright-cli open`
+ * loads anti-detection defaults as its global config, whatever the agent's cwd
+ * (disables the Blink AutomationControlled flag, drops the --enable-automation
+ * default, and overrides the HeadlessChrome user agent).
  *
- * No-op when the repo already has its own .playwright/cli.config.json.
+ * Replaces any existing file.
  */
-export async function syncPlaywrightStealthConfig(input: ActivityInput): Promise<void> {
+export async function syncPlaywrightStealthConfig(_input: ActivityInput): Promise<void> {
   const logger = createActivityLogger();
-  const { result, configPath } = await writePlaywrightStealthConfig(input.repoPath);
-  if (result === 'skipped-existing') {
-    logger.info(`Playwright stealth config: leaving existing ${configPath} in place`);
-  } else {
-    logger.info(`Playwright stealth config: wrote ${configPath}`);
-  }
+  const configPath = await writePlaywrightStealthConfig();
+  logger.info(`Playwright stealth config: wrote ${configPath}`);
 }
 
 /**
