@@ -121,7 +121,7 @@ export function isCyberGatedProvider(providerId: string): boolean {
 
 // Markers per provider, from its own decline wording.
 const OPENAI_CYBER_MARKERS = ['daybreak', 'cybersecurity risk'] as const;
-const ANTHROPIC_CYBER_MARKERS = ['violative cyber', 'cyber safeguards flagged'] as const;
+const ANTHROPIC_CYBER_MARKERS = ['violative cyber', 'cyber safeguards flagged', 'cyber-related safeguards'] as const;
 const XAI_CYBER_MARKERS = ["can't help with that request"] as const;
 const CYBER_MESSAGE_MARKERS: Readonly<Record<string, readonly string[]>> = {
   openai: OPENAI_CYBER_MARKERS,
