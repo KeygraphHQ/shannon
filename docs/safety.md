@@ -25,6 +25,18 @@ Potential mutative effects include:
 
 For maximum isolation, run Shannon inside a disposable virtual machine.
 
+## Handle Workspace Artifacts Privately
+
+Reports and workspace files can contain credentials, internal URLs,
+application records, and source excerpts. Store them where access is limited
+to the people authorized to review the assessment.
+
+Before sharing a result, make a copy of the smallest relevant excerpt and
+remove credentials, private identifiers, and any application data the
+recipient is not authorized to see. Review the copy before posting it to
+support channels or issue trackers. The hidden `.shannon/` directory is
+part of the workspace and should be kept private.
+
 ## LLM and Automation Caveats
 
 - **Verification is required**: Shannon uses a proof-by-exploitation methodology, but final reports can still contain weakly supported or incorrect details. Human review is essential.
