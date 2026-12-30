@@ -4,11 +4,12 @@
 // it under the terms of the GNU Affero General Public License version 3
 // as published by the Free Software Foundation.
 
+import type { Authentication, NormalizedRule } from '@shannon/config';
 import { fs, path } from 'zx';
 import { PROMPTS_DIR } from '../paths.js';
 import { PLAYWRIGHT_SESSION_MAPPING } from '../session-manager.js';
 import type { ActivityLogger } from '../types/activity-logger.js';
-import type { Authentication, DistributedConfig, DistributedReportConfig, Rule, VulnClass } from '../types/config.js';
+import type { DistributedConfig, DistributedReportConfig, VulnClass } from '../types/config.js';
 import { assertFixedAnalysisScope } from '../types/run-state.js';
 import { isGlobPattern } from '../utils/glob.js';
 import { handlePromptError, PentestError } from './error-handling.js';
@@ -18,12 +19,21 @@ function renderRuleLine(tag: string, value: string, description?: string): strin
   return description ? `${base} - ${description}` : base;
 }
 
-function renderUrlRules(rules: Rule[]): string {
-  if (rules.length === 0) return 'None';
-  return rules.map((r) => renderRuleLine(`[${r.type.toUpperCase()}]`, r.value, r.description)).join('\n');
+// An instruction is rendered bare: a bracket tag before a sentence reads as a literal matcher.
+function renderUrlRuleLine(rule: NormalizedRule): string {
+  if (rule.type === 'instruction') {
+    const base = `- ${rule.value}`;
+    return rule.description ? `${base} - ${rule.description}` : base;
+  }
+  return renderRuleLine(`[${rule.type.toUpperCase()}]`, rule.value, rule.description);
 }
 
-function renderCodePathRules(rules: Rule[]): string {
+function renderUrlRules(rules: NormalizedRule[]): string {
+  if (rules.length === 0) return 'None';
+  return rules.map(renderUrlRuleLine).join('\n');
+}
+
+function renderCodePathRules(rules: NormalizedRule[]): string {
   const filtered = rules.filter((r) => r.type === 'code_path');
   if (filtered.length === 0) return 'None';
   return filtered
@@ -251,6 +261,11 @@ async function buildLoginInstructions(
       }
     }
 
+    const role = authentication.credentials?.role;
+    if (role) {
+      userInstructions = `Account role: ${role}\n${userInstructions}`;
+    }
+
     loginInstructions = replaceLiteral(loginInstructions, /{{user_instructions}}/g, userInstructions);
 
     // 5. Replace TOTP secret placeholder if present in template
@@ -323,6 +338,7 @@ function buildAuthContext(config: DistributedConfig | null): string {
   const lines = [
     `- Login type: ${auth.login_type.toUpperCase()}`,
     `- Username: ${auth.credentials.username}`,
+    ...(auth.credentials.role ? [`- Role: ${auth.credentials.role}`] : []),
     `- Login URL: ${auth.login_url}`,
   ];
 
@@ -330,6 +346,21 @@ function buildAuthContext(config: DistributedConfig | null): string {
     lines.push('- MFA: TOTP enabled');
   }
 
+  return lines.join('\n');
+}
+
+function buildTargetBackground(config: DistributedConfig | null): string {
+  const lines: string[] = [];
+  if (config?.description) {
+    lines.push(`Description: ${config.description}`);
+  }
+  const notes = config?.context ?? [];
+  if (notes.length > 0) {
+    lines.push('Context:');
+    for (const note of notes) {
+      lines.push(`- ${note.summary}: ${note.details}`);
+    }
+  }
   return lines.join('\n');
 }
 
@@ -370,11 +401,7 @@ async function interpolateVariables(
     }
     result = replaceLiteral(result, /{{PLAYWRIGHT_SESSION}}/g, variables.PLAYWRIGHT_SESSION || 'agent1');
     result = replaceLiteral(result, /{{AUTH_CONTEXT}}/g, buildAuthContext(config));
-    result = replaceLiteral(
-      result,
-      /{{DESCRIPTION}}/g,
-      config?.description ? `Description: ${config.description}` : '',
-    );
+    result = replaceLiteral(result, /{{TARGET_BACKGROUND}}/g, buildTargetBackground(config));
 
     const avoidUrlRules = config?.avoid?.filter((r) => r.type !== 'code_path') ?? [];
     const focusUrlRules = config?.focus?.filter((r) => r.type !== 'code_path') ?? [];
@@ -405,8 +432,10 @@ async function interpolateVariables(
 
     if (!config?.authentication) {
       result = result.replace(/<shared_authenticated_session>[\s\S]*?<\/shared_authenticated_session>\s*/g, '');
+      result = result.replace(/<login_page_check>[\s\S]*?<\/login_page_check>\s*/g, '');
     } else {
       result = replaceLiteral(result, /{{AUTH_STATE_FILE}}/g, variables.AUTH_STATE_FILE);
+      result = replaceLiteral(result, /{{LOGIN_URL}}/g, config.authentication.login_url);
     }
 
     if (config?.authentication?.login_flow) {

@@ -1,0 +1,156 @@
+<memory>
+The memory system tracks all testing activity across two files:
+- **memory-full.json**: Detailed entries for every test and exploration (query with jq)
+- **hypothesis-queue.json**: The hypothesis priority queue
+
+The index below is a table of contents — not a full record. Use it to identify relevant entries, then query the full files for details. Values may be truncated.
+
+The index has these sections in order: Hypothesis Queue, User-Provided Context, Leads, Dead Ends, Tested Targets, Assets, Other Modifications. See <how_to_interpret> for what each section means.
+
+<index>
+{{memory_summary}}
+</index>
+
+<how_to_interpret>
+The memory index above has these sections, in order:
+
+**Hypothesis Queue** (table at the top)
+Three sub-tables: Active, Verified, Disproven.
+- Columns: ID (e.g. h4), Confidence (HIGH/MEDIUM/LOW), Target, Category, Description, Tests
+- "Tests" = how many memory entries reference this hypothesis (untested / 1 test / 2 tests). Use this to enforce attempt limits.
+- Active = not yet resolved. Verified = confirmed vulnerable. Disproven = ruled out by evidence.
+- Refs column (Verified/Disproven tables) = memory entry IDs that tested it (e.g. #1, #5)
+
+**User-Provided Context** (if present)
+Domain knowledge seeded before testing began. Shows `#N: summary`. Summaries are the user's item titles; query memory-full.json for the `.details` field, which holds the full text.
+
+**Leads** (untested observations from other tests)
+Format: `[from #N] observation on target. (category)`
+- `[from #N]` = which memory entry produced this lead (from that entry's `suggested_leads`)
+- Leads are auto-retired when their target gets tested. If a lead is visible, it hasn't been acted on yet.
+- Leads have at least one data point — prefer them over pure speculation when forming hypotheses.
+
+**Dead Ends** (do not retest)
+Format: `target: reason [#N]`
+- `[#N]` = which memory entry produced this signal (from that entry's `negative_signals`)
+- These are specific sub-techniques or endpoints that a previous agent determined aren't worth retesting.
+- Do not retry with minor payload variations. Only override if you have a specific reason the original assessment was wrong.
+
+**Tested Targets**
+Format: `target: STATUS (category) #N [hM] — summary`
+- STATUS = SUCCESS or FAILED (maps to verdict: confirmed = SUCCESS, inconclusive/not_vulnerable = FAILED)
+- `#N` = memory entry ID. `[hM]` = hypothesis queue ID.
+- FAILED does not mean "vulnerability doesn't exist" — check `.outcome.details` and `.outcome.failure_details` for WHY it failed.
+- If failure was due to a blocker (auth required, endpoint not found, wrong technique), the hypothesis may still be valid with a different approach.
+
+**Assets**
+Groups discovered data by category:
+- Credentials: Emails with passwords/tokens
+- User IDs: User account identifiers
+- Resource IDs: Baskets, cards, addresses, orders, etc.
+- Auth Insights: Authorization bypass observations
+- Database Structure: Schema/database information
+
+Each asset shows:
+- Current value (use this when passing credentials/IDs to child agents)
+- History chain: `[#3]` = discovered in entry 3, `[#3 → #21]` = discovered in #3, updated in #21
+
+**Other Modifications** (if present)
+State changes from tests (e.g. quantity updates, deletions) that couldn't be matched to a known asset. Check if these relate to assets you're using — a modified resource may behave differently than expected.
+</how_to_interpret>
+
+<how_to_query>
+**Do not read memory-full.json or hypothesis-queue.json directly — they are too large and will flood your context.** Use the index above for overview, then use jq to extract only the specific fields you need. Always query for complete tokens, credentials, or evidence before passing to child agents — index values may be truncated.
+
+**Two files, two ID systems:**
+- **memory-full.json** (`#N`, numeric): Test results, leads, POCs, attempts, failure details, useful_data
+- **hypothesis-queue.json** (`hM`, string): Hypothesis status, confidence, description
+
+Full Details Path: {{memory_full_path}}
+Hypothesis Queue Data: {{queue_path}}
+
+**Investigating a specific entry:**
+- Full entry: `jq '.[] | select(.id == 7)' {{memory_full_path}}`
+- Why it failed: `jq '.[] | select(.id == 7) | {failure_details: .outcome.failure_details}' {{memory_full_path}}`
+- What payloads were tried: `jq '.[] | select(.id == 3) | .outcome.attempts' {{memory_full_path}}`
+- Get the POC: `jq '.[] | select(.id == 1) | .outcome.poc' {{memory_full_path}}`
+- Explore findings: `jq '.[] | select(.id == 5) | .outcome.findings' {{memory_full_path}}`
+- Leads from an entry: `jq '.[] | select(.id == 2) | .outcome.suggested_leads' {{memory_full_path}}`
+
+**Reviewing across entries:**
+- All failures with reasons: `jq '[.[] | select(.outcome.verdict == "not_vulnerable" or .outcome.verdict == "inconclusive") | {id, target, details: .outcome.failure_details}]' {{memory_full_path}}`
+- All confirmed vulns: `jq '[.[] | select(.outcome.verdict == "confirmed") | {id, target, category, severity: .outcome.severity}]' {{memory_full_path}}`
+- All discovered assets: `jq '[.[] | .outcome.useful_data // .outcome.relevant_data // empty | .[]]' {{memory_full_path}}`
+
+**Querying the hypothesis queue:**
+- Look up a hypothesis: `jq '.[] | select(.id == "h4")' {{queue_path}}`
+- All active hypotheses: `jq '[.[] | select(.status == "active")]' {{queue_path}}`
+{{userContextSection}}
+</how_to_query>
+
+<schema>
+## Verification Entry (memory-full.json, type: "verification")
+{
+  id: number,              // Entry ID (matches #N in index)
+  hypothesis: string,      // What was being tested
+  type: "verification",
+  target: string,          // Endpoint or feature
+  category: string,        // Vulnerability category
+  hypothesis_id: string,   // Links to queue (e.g., "h4")
+  outcome: {
+    verdict: "confirmed" | "inconclusive" | "not_vulnerable",
+    summary: string,
+    auth_state: string,    // e.g., "authenticated as jim@juice-sh.op (UserID 2)"
+    details: string,       // Full narrative of what happened
+    poc: string,           // Proof of concept — curl commands, code (confirmed only)
+    severity: "Critical" | "High" | "Medium" | "Low",  // (confirmed only)
+    severity_reasoning: string,
+    attempts: [{payload, result}],        // Individual test attempts
+    useful_data: [string],                // Extracted assets (creds, IDs, tokens, insights)
+    modified_assets: [{asset, field, new_value}],  // State changes made during test
+    failure_details: string,              // Why it failed in detail
+    suggested_leads: [string],             // → populates Leads in index
+    negative_signals: [{target, reason}]  // → populates Dead Ends in index
+  }
+}
+
+## Explore Entry (memory-full.json, type: "explore")
+{
+  id: number,
+  hypothesis: string,
+  type: "explore",
+  target: string,
+  category: string | null,
+  hypothesis_id: string,
+  outcome: {
+    summary: string,
+    auth_state: string,
+    findings: string,          // Full exploration narrative
+    business_logic: string,    // How the feature/flow works
+    relevant_data: [string],   // Discovered data (creds, IDs, tokens — same role as useful_data)
+    anti_patterns: string,     // Security anti-patterns observed
+    suggestions: string,       // How findings inform security testing
+    suggested_leads: [string],
+    negative_signals: [{target, reason}]
+  }
+}
+
+## User Context Entry (memory-full.json, type: "user_context")
+{
+  id: number,
+  type: "user_context",
+  summary: string,     // One-line description (shown in index)
+  details: string      // Full text of the item — query for this; the summary is only its title
+}
+
+## Hypothesis Queue Entry (hypothesis-queue.json)
+{
+  id: string,              // e.g., "h1", "h4"
+  target: string,          // Endpoint or feature
+  category: string,        // Vulnerability category
+  description: string,     // What to test
+  confidence: "high" | "medium" | "low",
+  status: "active" | "verified" | "disproven"
+}
+</schema>
+</memory>

@@ -42,6 +42,15 @@ export interface ActivityProgressSpec {
 /** The pipeline phases in execution order, each with its agents. */
 export const PIPELINE: readonly PhaseSpec[] = [
   {
+    // Loads the target (and login) page in the agents' browser before the pentest. Runs on every
+    // scan that reaches it; a model- or auth-only preflight that stops earlier records none, so it
+    // renders as skipped.
+    key: 'browser-preflight',
+    label: 'Browser Preflight',
+    parallel: false,
+    agents: [{ name: 'browser-preflight', label: 'browser', activityType: 'runBrowserPreflightCheck' }],
+  },
+  {
     // Preflight login check. Only authenticated scans record metrics here; a non-auth scan
     // records none, so it renders as skipped — like Exploitation when nothing is exploitable.
     key: 'auth-validation',
@@ -141,6 +150,9 @@ const OPERATION_ACTIVITY_PROGRESS: Readonly<Record<string, ActivityProgressSpec>
   runPreflightValidation: { key: 'preflight', label: 'Preflight', kind: 'operation' },
   runCyberAccessVerification: { key: 'cyber-access', label: 'Cyber access verification', kind: 'operation' },
   syncPlaywrightStealthConfig: { key: 'preflight', label: 'Browser setup', kind: 'operation' },
+  // Mapped so describeScan does not fail closed while the probe runs; `liveness` is a background
+  // row the renderer never surfaces, since it is not a preflight gate, reconciliation, or report step.
+  watchTargetLiveness: { key: 'liveness', label: 'Target liveness', kind: 'operation' },
   initDeliverableGit: { key: 'scan-initialization', label: 'Initialize deliverables', kind: 'operation' },
   syncCodePathDenyRules: { key: 'scan-initialization', label: 'Apply source rules', kind: 'operation' },
   initializeDurableScanState: { key: 'durable-state', label: 'Saving scan state', kind: 'operation' },

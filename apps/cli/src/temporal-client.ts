@@ -9,13 +9,15 @@
 
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Client, Connection, WorkflowFailedError, WorkflowNotFoundError } from '@temporalio/client';
+import { BLACKBOX_ACTIVITY_TO_PROGRESS, type DastProgress, type DastResult } from './scan/blackbox-pipeline.js';
 import { ACTIVITY_TO_PROGRESS, type PipelineState } from './scan/pipeline.js';
 
 const ADDRESS = '127.0.0.1:7233';
 const NAMESPACE = 'default';
 const LIFECYCLE_RPC_DEADLINE_MS = 3_000;
+const SCAN_WORKFLOW_TYPES: ReadonlySet<string> = new Set(['pentestPipelineWorkflow', 'dastPipelineWorkflow']);
 const OPEN_SCAN_WORKFLOW_QUERY =
-  "WorkflowType = 'pentestPipelineWorkflow' AND (ExecutionStatus = 'Running' OR ExecutionStatus = 'Paused')";
+  "(WorkflowType = 'pentestPipelineWorkflow' OR WorkflowType = 'dastPipelineWorkflow') AND (ExecutionStatus = 'Running' OR ExecutionStatus = 'Paused')";
 
 // WorkflowExecutionStatusName values that positively prove this execution has closed.
 // PAUSED is open; UNSPECIFIED and UNKNOWN are not safe closure evidence.
@@ -67,10 +69,15 @@ function timestampMs(
 export interface ScanDescription {
   /** WorkflowExecutionStatusName: RUNNING | COMPLETED | FAILED | CANCELLED | TERMINATED | TIMED_OUT | … */
   readonly status: string;
+  /** Temporal workflow type name, e.g. 'pentestPipelineWorkflow' (white-box) or 'dastPipelineWorkflow' (black-box). */
+  readonly workflowType: string;
   readonly startedAt?: number;
   readonly closedAt?: number;
   readonly runningAgents: readonly RunningAgent[];
 }
+
+/** The black-box workflow's type name; selects the black-box activity mirror and status renderer. */
+export const BLACKBOX_WORKFLOW_TYPE = 'dastPipelineWorkflow';
 
 export type TerminalOutcome =
   | { readonly kind: 'success'; readonly state: PipelineState }
@@ -208,7 +215,7 @@ export async function listRunningScanWorkflows(): Promise<readonly RunningScanWo
       // each discovered workflow is described directly before `stop` accepts its closure.
       if (
         (execution.status.name === 'RUNNING' || execution.status.name === 'PAUSED') &&
-        execution.type === 'pentestPipelineWorkflow'
+        SCAN_WORKFLOW_TYPES.has(execution.type)
       ) {
         workflows.push({ workflowId: execution.workflowId, taskQueue: execution.taskQueue });
       }
@@ -223,10 +230,14 @@ export async function describeScan(workflowId: string): Promise<ScanDescription 
   try {
     const desc = await client.workflow.getHandle(workflowId).describe();
 
+    // The activity mirror is engine-specific: the black-box pipeline runs a different set of
+    // activities than the white-box one, so pick the table by the workflow's own type.
+    const activityMap = desc.type === BLACKBOX_WORKFLOW_TYPE ? BLACKBOX_ACTIVITY_TO_PROGRESS : ACTIVITY_TO_PROGRESS;
+
     const runningAgents: RunningAgent[] = [];
     for (const pending of desc.raw.pendingActivities ?? []) {
       const activityType = pending.activityType?.name ?? '';
-      const progress = ACTIVITY_TO_PROGRESS[activityType];
+      const progress = activityMap[activityType];
       // Fail closed: skipping an unknown activity would render a quietly incomplete tree.
       if (!progress) {
         throw new ActivityMirrorError(activityType || 'unknown activity');
@@ -253,6 +264,7 @@ export async function describeScan(workflowId: string): Promise<ScanDescription 
 
     return {
       status: desc.status.name,
+      workflowType: desc.type,
       runningAgents,
       ...(desc.startTime ? { startedAt: desc.startTime.getTime() } : {}),
       ...(desc.closeTime ? { closedAt: desc.closeTime.getTime() } : {}),
@@ -407,6 +419,42 @@ export async function getTerminalOutcome(workflowId: string): Promise<TerminalOu
   try {
     const state = (await client.workflow.getHandle(workflowId).result()) as PipelineState;
     return { kind: 'success', state };
+  } catch (err) {
+    if (err instanceof WorkflowFailedError) {
+      return { kind: 'failed', message: rootFailureMessage(err), ...terminalFailureFacts(err) };
+    }
+    throw err;
+  }
+}
+
+// === Black-box (DAST) reads ===
+
+export type BlackboxTerminalOutcome =
+  | { readonly kind: 'success'; readonly result: DastResult }
+  | {
+      readonly kind: 'failed';
+      readonly message: string;
+      readonly failureType?: string;
+      readonly failureCheckCode?: string;
+    };
+
+/** Live progress of a running black-box scan via getProgress. Null if the query can't be served (no worker). */
+export async function queryBlackboxProgress(workflowId: string): Promise<DastProgress | null> {
+  const client = await getClient();
+  try {
+    return await client.workflow.getHandle(workflowId).query<DastProgress>('getProgress');
+  } catch {
+    // The query needs a live worker; a just-closed scan may have none. Caller falls back to the result.
+    return null;
+  }
+}
+
+/** Final state of a closed black-box scan: success carries the PipelineResult, failure carries the message. */
+export async function getBlackboxTerminalOutcome(workflowId: string): Promise<BlackboxTerminalOutcome> {
+  const client = await getClient();
+  try {
+    const result = (await client.workflow.getHandle(workflowId).result()) as DastResult;
+    return { kind: 'success', result };
   } catch (err) {
     if (err instanceof WorkflowFailedError) {
       return { kind: 'failed', message: rootFailureMessage(err), ...terminalFailureFacts(err) };

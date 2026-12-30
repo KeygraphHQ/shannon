@@ -12,13 +12,23 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { failWith } from '../errors.js';
 import { commandPrefix, isLocal } from '../mode.js';
+import {
+  type BlackboxInput,
+  normalizeLiveProgress,
+  normalizeTerminalResult,
+  toBlackboxStatusJson,
+} from '../scan/blackbox-pipeline.js';
+import { renderBlackboxScan } from '../scan/blackbox-render.js';
 import { type RenderInput, renderScan } from '../scan/render.js';
 import { toStatusJson } from '../scan/status-json.js';
 import { displaySplash } from '../splash.js';
 import {
   ActivityMirrorError,
+  BLACKBOX_WORKFLOW_TYPE,
   describeScan,
+  getBlackboxTerminalOutcome,
   getTerminalOutcome,
+  queryBlackboxProgress,
   queryProgress,
   type ScanDescription,
 } from '../temporal-client.js';
@@ -73,14 +83,65 @@ function physicalRows(frame: string): number {
   }, 0);
 }
 
-function exitCodeFor(input: RenderInput): number {
+/** The engine behind a workflow, which selects the status renderer and the Temporal reads. */
+type Engine = 'whitebox' | 'blackbox';
+
+function engineOf(desc: ScanDescription): Engine {
+  return desc.workflowType === BLACKBOX_WORKFLOW_TYPE ? 'blackbox' : 'whitebox';
+}
+
+interface FrameOpts {
+  readonly now: number;
+  readonly color: boolean;
+  readonly unicode: boolean;
+  readonly live: boolean;
+  readonly frame: number;
+}
+
+/**
+ * One scan's rendered view, independent of its engine. The watch loop and the one-shot paths
+ * drive this uniformly; each engine supplies its own renderer, exit code, and JSON projection.
+ */
+interface ScanFrame {
+  render(opts: FrameOpts): string;
+  exitCode(): number;
+  toJson(now: number): unknown;
+}
+
+function whiteboxExitCode(input: RenderInput): number {
   if (input.temporalStatus === 'FAILED' || input.temporalStatus === 'TIMED_OUT') return 1;
   if (input.state?.status === 'failed') return 1;
   return 0;
 }
 
-/** Live view of a running scan: its progress query plus the in-flight agents from describe. */
-async function buildRunningInput(workspace: string, workflowId: string, desc: ScanDescription): Promise<RenderInput> {
+function blackboxExitCode(input: BlackboxInput): number {
+  if (input.temporalStatus === 'FAILED' || input.temporalStatus === 'TIMED_OUT') return 1;
+  if (input.progress?.status === 'failed') return 1;
+  return 0;
+}
+
+function whiteboxFrame(input: RenderInput): ScanFrame {
+  return {
+    render: (opts) => renderScan(input, opts),
+    exitCode: () => whiteboxExitCode(input),
+    toJson: (now) => toStatusJson(input, now),
+  };
+}
+
+function blackboxFrame(input: BlackboxInput): ScanFrame {
+  return {
+    render: (opts) => renderBlackboxScan(input, opts),
+    exitCode: () => blackboxExitCode(input),
+    toJson: (now) => toBlackboxStatusJson(input, now),
+  };
+}
+
+/** Live view of a running white-box scan: its progress query plus the in-flight agents from describe. */
+async function buildRunningWhitebox(
+  workspace: string,
+  workflowId: string,
+  desc: ScanDescription,
+): Promise<RenderInput> {
   const state = await queryProgress(workflowId);
   return {
     workspace,
@@ -92,8 +153,12 @@ async function buildRunningInput(workspace: string, workflowId: string, desc: Sc
   };
 }
 
-/** Final view of a closed scan: its result (or the failure) plus timing from describe. */
-async function buildTerminalInput(workspace: string, workflowId: string, desc: ScanDescription): Promise<RenderInput> {
+/** Final view of a closed white-box scan: its result (or the failure) plus timing from describe. */
+async function buildTerminalWhitebox(
+  workspace: string,
+  workflowId: string,
+  desc: ScanDescription,
+): Promise<RenderInput> {
   const outcome = await getTerminalOutcome(workflowId);
   const timing = {
     ...(desc.startedAt !== undefined && { startedAt: desc.startedAt }),
@@ -115,15 +180,86 @@ async function buildTerminalInput(workspace: string, workflowId: string, desc: S
   };
 }
 
-function printFrame(input: RenderInput): void {
-  const frame = renderScan(input, {
+/** Live view of a running black-box scan: its getProgress query plus the in-flight agents from describe. */
+async function buildRunningBlackbox(
+  workspace: string,
+  workflowId: string,
+  desc: ScanDescription,
+): Promise<BlackboxInput> {
+  const progress = await queryBlackboxProgress(workflowId);
+  return {
+    workspace,
+    workflowId,
+    temporalStatus: desc.status,
+    progress: progress ? normalizeLiveProgress(progress) : null,
+    running: desc.runningAgents,
+    ...(desc.startedAt !== undefined && { startedAt: desc.startedAt }),
+  };
+}
+
+/** Final view of a closed black-box scan: its result (or the failure) plus timing from describe. */
+async function buildTerminalBlackbox(
+  workspace: string,
+  workflowId: string,
+  desc: ScanDescription,
+): Promise<BlackboxInput> {
+  const outcome = await getBlackboxTerminalOutcome(workflowId);
+  const timing = {
+    ...(desc.startedAt !== undefined && { startedAt: desc.startedAt }),
+    ...(desc.closedAt !== undefined && { endedAt: desc.closedAt }),
+  };
+  if (outcome.kind === 'success') {
+    return {
+      workspace,
+      workflowId,
+      temporalStatus: desc.status,
+      progress: normalizeTerminalResult(outcome.result),
+      running: [],
+      ...timing,
+    };
+  }
+  return {
+    workspace,
+    workflowId,
+    temporalStatus: desc.status,
+    progress: null,
+    running: [],
+    failureMessage: outcome.message,
+    ...(outcome.failureType !== undefined && { failureType: outcome.failureType }),
+    ...(outcome.failureCheckCode !== undefined && { failureCheckCode: outcome.failureCheckCode }),
+    ...timing,
+  };
+}
+
+async function buildRunningFrame(
+  engine: Engine,
+  workspace: string,
+  workflowId: string,
+  desc: ScanDescription,
+): Promise<ScanFrame> {
+  if (engine === 'blackbox') return blackboxFrame(await buildRunningBlackbox(workspace, workflowId, desc));
+  return whiteboxFrame(await buildRunningWhitebox(workspace, workflowId, desc));
+}
+
+async function buildTerminalFrame(
+  engine: Engine,
+  workspace: string,
+  workflowId: string,
+  desc: ScanDescription,
+): Promise<ScanFrame> {
+  if (engine === 'blackbox') return blackboxFrame(await buildTerminalBlackbox(workspace, workflowId, desc));
+  return whiteboxFrame(await buildTerminalWhitebox(workspace, workflowId, desc));
+}
+
+function printFrame(frame: ScanFrame): void {
+  const out = frame.render({
     now: Date.now(),
     color: supportsColor(),
     unicode: stdoutIsTerminal(),
     live: false,
     frame: 0,
   });
-  process.stdout.write(`${frame}\n`);
+  process.stdout.write(`${out}\n`);
 }
 
 /**
@@ -131,13 +267,13 @@ function printFrame(input: RenderInput): void {
  * final frame and exit. A fast ticker animates the running spinner off the cached
  * snapshot; the network poll refreshes that snapshot on a slower cadence.
  */
-async function watch(workspace: string, workflowId: string): Promise<never> {
+async function watch(workspace: string, workflowId: string, engine: Engine): Promise<never> {
   let prevRows = 0;
   let frame = 0;
-  let cached: RenderInput | null = null;
+  let cached: ScanFrame | null = null;
 
-  const draw = (input: RenderInput, live: boolean): void => {
-    const out = renderScan(input, { now: Date.now(), color: supportsColor(), unicode: true, live, frame });
+  const draw = (scanFrame: ScanFrame, live: boolean): void => {
+    const out = scanFrame.render({ now: Date.now(), color: supportsColor(), unicode: true, live, frame });
     if (prevRows > 0) process.stdout.write(`\x1b[${prevRows}A\x1b[0J`);
     process.stdout.write(`${out}\n`);
     prevRows = physicalRows(out);
@@ -164,21 +300,26 @@ async function watch(workspace: string, workflowId: string): Promise<never> {
 
     if (isTerminalStatus(desc.status)) {
       clearInterval(ticker);
-      const input = await buildTerminalInput(workspace, workflowId, desc);
-      draw(input, false);
-      process.exit(exitCodeFor(input));
+      const scanFrame = await buildTerminalFrame(engine, workspace, workflowId, desc);
+      draw(scanFrame, false);
+      process.exit(scanFrame.exitCode());
     }
 
-    cached = await buildRunningInput(workspace, workflowId, desc);
+    cached = await buildRunningFrame(engine, workspace, workflowId, desc);
     await sleep(POLL_MS);
   }
 }
 
 /** Read one point-in-time snapshot from Temporal: the terminal result if closed, else live progress. */
-async function snapshot(workspace: string, workflowId: string, desc: ScanDescription): Promise<RenderInput> {
+async function snapshot(
+  engine: Engine,
+  workspace: string,
+  workflowId: string,
+  desc: ScanDescription,
+): Promise<ScanFrame> {
   return isTerminalStatus(desc.status)
-    ? buildTerminalInput(workspace, workflowId, desc)
-    : buildRunningInput(workspace, workflowId, desc);
+    ? buildTerminalFrame(engine, workspace, workflowId, desc)
+    : buildRunningFrame(engine, workspace, workflowId, desc);
 }
 
 export async function status(target: string, opts: { readonly json: boolean }): Promise<void> {
@@ -218,11 +359,13 @@ export async function status(target: string, opts: { readonly json: boolean }): 
     );
   }
 
+  const engine = engineOf(desc);
+
   // --json is always a single snapshot then exit, even on a TTY — it never enters the live watch loop.
   if (opts.json) {
-    const input = await snapshot(workspace, workflowId, desc);
-    process.stdout.write(`${JSON.stringify(toStatusJson(input, Date.now()), null, 2)}\n`);
-    process.exit(exitCodeFor(input));
+    const scanFrame = await snapshot(engine, workspace, workflowId, desc);
+    process.stdout.write(`${JSON.stringify(scanFrame.toJson(Date.now()), null, 2)}\n`);
+    process.exit(scanFrame.exitCode());
   }
 
   // Human-facing views open with the splash; skip it off a real terminal so piped output stays clean.
@@ -232,10 +375,10 @@ export async function status(target: string, opts: { readonly json: boolean }): 
 
   // A finished scan, or output that isn't a live terminal, gets a single frame.
   if (isTerminalStatus(desc.status) || !stdoutIsTerminal()) {
-    const input = await snapshot(workspace, workflowId, desc);
-    printFrame(input);
-    process.exit(exitCodeFor(input));
+    const scanFrame = await snapshot(engine, workspace, workflowId, desc);
+    printFrame(scanFrame);
+    process.exit(scanFrame.exitCode());
   }
 
-  await watch(workspace, workflowId);
+  await watch(workspace, workflowId, engine);
 }

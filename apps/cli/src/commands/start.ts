@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import * as p from '@clack/prompts';
+import { checkConfigFile } from '../config-file.js';
 import { ensureDocker, ensureImage, ensureInfra, randomSuffix, spawnWorker } from '../docker.js';
 import { buildEnvFlags, loadEnv, resolveHostPiAuthPath, shouldUsePiAuth, validateCredentials } from '../env.js';
 import { fail, warn } from '../errors.js';
@@ -25,18 +26,22 @@ import {
   INTERNAL_DIR,
   resolveConfig,
   resolveModelsConfig,
+  resolveOpenapiSpec,
   resolveRepo,
   resolveRunFile,
   STARTUP_ERROR_FILENAME,
 } from '../paths.js';
 import { clearPendingWorkflowIdentity, writePendingWorkflowIdentity } from '../pending-workflow.js';
-import { runLimitsError } from '../run-limits.js';
+import { AGENT_TIMEOUT_ENV, MAX_CONCURRENCY_ENV, runLimitsError } from '../run-limits.js';
 import { indentFailureSegments, parseFailureSegments } from '../scan/failure.js';
+import { blackboxFailureMessage } from '../scan/safe-fields.js';
 import { resolveWorkflowId } from '../session.js';
 import { displayPlainBanner, displaySplash } from '../splash.js';
 import {
   describeWorkflowLifecycle,
+  getBlackboxTerminalOutcome,
   getTerminalOutcome,
+  queryBlackboxProgress,
   queryProgress,
   runningActivityTypes,
 } from '../temporal-client.js';
@@ -56,6 +61,7 @@ export interface StartArgs {
   authOnly: boolean;
   validateModel: boolean;
   php2shell: boolean;
+  blackbox: boolean;
   yes: boolean;
   version: string;
 }
@@ -118,6 +124,21 @@ function isCurrentDurableState(value: unknown): boolean {
 /** One refusal for damaged CLI-owned or worker-owned workspace records, whichever reads first. */
 const DAMAGED_RECORDS_MESSAGE =
   "This workspace's internal records are damaged and it cannot be resumed. Its report files are untouched. Start a new scan with a different -w name.";
+
+const BLACKBOX_WORKSPACE_MESSAGE =
+  'This workspace holds a black-box scan, so it can be resumed only with --blackbox. Add --blackbox, or start a new scan with a different -w name.';
+
+const WHITEBOX_WORKSPACE_MESSAGE =
+  'This workspace holds a white-box scan, so it cannot be resumed with --blackbox. Drop --blackbox, or start a new scan with a different -w name.';
+
+const AUTH_ONLY_WORKSPACE_MESSAGE =
+  'This workspace was created to validate authentication only, so it cannot be run as a scan. Start a new scan with a different -w name.';
+
+const MODEL_ONLY_WORKSPACE_MESSAGE =
+  'This workspace was created to validate the AI model only, so it cannot be run as a scan. Start a new scan with a different -w name.';
+
+const OUTPUT_MISMATCH_MESSAGE =
+  'This workspace already copies its report to a different location than the -o path you passed. Re-run without -o to keep the original location, or start a new scan with a different -w name.';
 
 const NEWER_RELEASE_MESSAGE =
   'This workspace was created by a newer version of Shannon. Upgrade Shannon, or start a new scan with a different -w name.';
@@ -193,19 +214,20 @@ export function classifyWorkspaceLaunch(
     return { isResume: false, ...(requestedOutputDir !== undefined && { outputDir: requestedOutputDir }) };
   }
 
+  const recordedSession = readJsonFile(sessionPath);
+  if (isRecord(recordedSession) && recordedSession.engine === 'blackbox') {
+    fail(BLACKBOX_WORKSPACE_MESSAGE);
+  }
+
   const launchPath = path.join(workspacePath, INTERNAL_DIR, LAUNCH_STATE_FILENAME);
   const launch = readLaunchState(launchPath);
   if (launch.auth_only && !requestedAuthOnly) {
-    fail(
-      'This workspace was created to validate authentication only, so it cannot be run as a scan. Start a new scan with a different -w name.',
-    );
+    fail(AUTH_ONLY_WORKSPACE_MESSAGE);
   }
   if (launch.model_only && !requestedModelOnly) {
-    fail(
-      'This workspace was created to validate the AI model only, so it cannot be run as a scan. Start a new scan with a different -w name.',
-    );
+    fail(MODEL_ONLY_WORKSPACE_MESSAGE);
   }
-  const session = readJsonFile(sessionPath);
+  const session = recordedSession;
   if (!isRecord(session) || !isRecord(session.session) || session.session.webUrl !== expectedUrl) {
     fail(
       'This workspace was created for a different target URL, so it cannot be resumed against this one. Check -u, or start a new scan with a different -w name.',
@@ -219,9 +241,52 @@ export function classifyWorkspaceLaunch(
 
   const storedOutputDir = launch.customer_output_path;
   if (requestedOutputDir !== undefined && requestedOutputDir !== storedOutputDir) {
+    fail(OUTPUT_MISMATCH_MESSAGE);
+  }
+  return { isResume: true, ...(storedOutputDir !== undefined && { outputDir: storedOutputDir }) };
+}
+
+/**
+ * Decide fresh-versus-resume for a blackbox workspace before anything is written. A resume must be a
+ * blackbox scan, not a validation run, for the same target and -o, that stopped before finishing.
+ */
+export function classifyBlackboxLaunch(
+  workspacePath: string,
+  expectedUrl: string,
+  requestedOutputDir: string | undefined,
+): WorkspaceLaunchDecision {
+  const requestedOutput = requestedOutputDir !== undefined ? { outputDir: requestedOutputDir } : {};
+  if (!fs.existsSync(workspacePath)) return { isResume: false, ...requestedOutput };
+
+  // 1. The recorded session, when the worker got far enough to write one, must be a blackbox scan.
+  const sessionPath = resolveRunFile(workspacePath, 'session.json');
+  const session = fs.existsSync(sessionPath) ? readJsonFile(sessionPath) : undefined;
+  if (session !== undefined && (!isRecord(session) || session.engine !== 'blackbox')) {
+    fail(WHITEBOX_WORKSPACE_MESSAGE);
+  }
+
+  // 2. A workspace that never recorded anything has no launch to honour.
+  const launchPath = path.join(workspacePath, INTERNAL_DIR, LAUNCH_STATE_FILENAME);
+  if (session === undefined && !fs.existsSync(launchPath)) return { isResume: true, ...requestedOutput };
+
+  // 3. The launch record rules out validation workspaces and pins the -o destination.
+  const launch = readLaunchState(launchPath);
+  if (launch.auth_only) fail(AUTH_ONLY_WORKSPACE_MESSAGE);
+  if (launch.model_only) fail(MODEL_ONLY_WORKSPACE_MESSAGE);
+  const storedOutputDir = launch.customer_output_path;
+  if (requestedOutputDir !== undefined && requestedOutputDir !== storedOutputDir) {
+    fail(OUTPUT_MISMATCH_MESSAGE);
+  }
+
+  // 4. The scan must be for the same target and must not have finished.
+  const recorded = isRecord(session) && isRecord(session.session) ? session.session : {};
+  if (typeof recorded.webUrl === 'string' && recorded.webUrl !== expectedUrl) {
     fail(
-      'This workspace already copies its report to a different location than the -o path you passed. Re-run without -o to keep the original location, or start a new scan with a different -w name.',
+      'This workspace was created for a different target URL, so it cannot be resumed against this one. Check -u, or start a new scan with a different -w name.',
     );
+  }
+  if (recorded.status === 'completed') {
+    fail('This scan already completed, so there is nothing to resume.', 'Start a new scan with a different -w name.');
   }
   return { isResume: true, ...(storedOutputDir !== undefined && { outputDir: storedOutputDir }) };
 }
@@ -273,6 +338,308 @@ export function createWorkflowId(workspace: string, isResume: boolean, timestamp
   return /_shannon-\d+$/.test(workspace) ? workspace : `${workspace}_shannon-${timestamp}`;
 }
 
+/**
+ * Launch a blackbox (DAST) scan. The engine works from the target URL and a persistent workspace,
+ * so there is no repository to mount, no code-based durable state to classify, and resume is simply
+ * reusing a workspace directory the engine repopulates from its own on-disk deliverables. Progress
+ * streams from the worker container's logs; the final report and a session.json land in the
+ * workspace when the scan ends.
+ */
+async function startBlackbox(args: StartArgs): Promise<void> {
+  // 1. Resolve and validate inputs.
+  initHome();
+  loadEnv();
+  const creds = validateCredentials();
+  if (!creds.valid) {
+    fail(creds.error ?? 'Invalid credentials');
+  }
+  if (args.authOnly && !args.config) {
+    fail('--validate-auth needs a config file with an authentication block.');
+  }
+  const config = args.config ? resolveConfig(args.config) : undefined;
+  const checkedConfig = config ? checkConfigFile(config.hostPath, 'black-box') : undefined;
+  const authentication = checkedConfig?.config.authentication;
+  const hasLoginSteps = (authentication?.login_flow?.length ?? 0) > 0;
+  if (args.authOnly && !hasLoginSteps) {
+    fail('Black-box --validate-auth needs authentication.login_flow steps in the config.');
+  }
+  if (authentication && !hasLoginSteps) {
+    fail(
+      'Black-box scans with an authentication block need authentication.login_flow steps.',
+      'The login is validated with these steps before the scan starts.',
+    );
+  }
+  const openapiValue = checkedConfig?.config.openapi;
+  const openapiSpec = config && openapiValue ? resolveOpenapiSpec(config.hostPath, openapiValue) : undefined;
+  const modelsConfig = args.modelsConfig ? resolveModelsConfig(args.modelsConfig) : undefined;
+  const workspacesDir = getWorkspacesDir();
+  if (args.workspace !== undefined && !/^(?=.{1,100}$)[a-z0-9]+(?:[_-][a-z0-9]+)*$/.test(args.workspace)) {
+    fail(`Invalid workspace name ${JSON.stringify(args.workspace)} (e.g. my-scan).`);
+  }
+  const workspace =
+    args.workspace ?? `${new URL(args.url).hostname.replace(/[^a-zA-Z0-9-]/g, '-')}_shannon-${Date.now()}`;
+  const workspacePath = path.join(workspacesDir, workspace);
+  const requestedOutputDir = args.output ? path.resolve(expandHome(args.output)) : undefined;
+
+  const validationOnly = args.authOnly || args.validateModel;
+  if (validationOnly && fs.existsSync(workspacePath)) {
+    const what = args.authOnly ? 'An auth-validation run' : 'A model-validation run';
+    fail(`${what} needs a fresh workspace. Omit -w to auto-name one, or choose a -w name that is not in use.`);
+  }
+  const launchDecision = classifyBlackboxLaunch(workspacePath, args.url, requestedOutputDir);
+  const isResume = launchDecision.isResume;
+
+  // 2. Banner and shared infrastructure.
+  const bannerVersion = isLocal() ? undefined : args.version;
+  if (stdoutIsTerminal()) {
+    displaySplash(bannerVersion);
+  } else {
+    displayPlainBanner(bannerVersion);
+  }
+  if (checkedConfig?.ignoredFieldsNotice) {
+    p.log.warn(checkedConfig.ignoredFieldsNotice);
+  }
+  const ignoredSettings = [
+    ...(args.repo ? ['-r'] : []),
+    ...[MAX_CONCURRENCY_ENV, AGENT_TIMEOUT_ENV].filter((name) => process.env[name]),
+  ];
+  if (ignoredSettings.length > 0) {
+    p.log.warn(`Ignoring white-box-only settings for this black-box scan: ${ignoredSettings.join(', ')}`);
+  }
+  fs.mkdirSync(workspacesDir, { recursive: true });
+  fs.chmodSync(workspacesDir, 0o777);
+  ensureDocker();
+  ensureImage(args.version);
+  const spinner = p.spinner();
+  spinner.start(args.authOnly ? 'Starting authentication validation' : 'Starting blackbox scan');
+  await ensureInfra(spinner);
+
+  // 3. Invocation identity and workspace directories.
+  const suffix = randomSuffix();
+  const taskQueue = `shannon-${suffix}`;
+  const containerName = `shannon-worker-${suffix}`;
+  const workflowId = createWorkflowId(workspace, isResume);
+  const internalPath = path.join(workspacePath, INTERNAL_DIR);
+  fs.mkdirSync(internalPath, { recursive: true });
+  fs.chmodSync(workspacePath, 0o777);
+  fs.chmodSync(internalPath, 0o777);
+  if (!isResume) {
+    writeLaunchStateAtomically(internalPath, launchDecision.outputDir, args.authOnly, args.validateModel);
+  }
+
+  const outputDir = launchDecision.outputDir;
+  if (outputDir) {
+    fs.mkdirSync(outputDir, { recursive: true });
+  }
+
+  // Local mode mounts the engine's prompt tree for live editing.
+  const promptsDir = isLocal() ? path.resolve('apps/blackbox/prompts') : undefined;
+
+  // Persist the launch candidate before Docker starts the worker, so `stop` can correlate this
+  // launch during the window before session.json registers it. Registration clears this bridge.
+  try {
+    writePendingWorkflowIdentity(workspacePath, workflowId, taskQueue);
+  } catch {
+    spinner.error('Could not record the scan workflow identity');
+    process.exit(1);
+  }
+
+  // Clear a stale startup-error from a previous launch so the poll reacts only to this worker's.
+  const startupErrorPath = path.join(internalPath, STARTUP_ERROR_FILENAME);
+  fs.rmSync(startupErrorPath, { force: true });
+
+  // 4. Spawn the blackbox worker container (no repository mount).
+  const proc = spawnWorker({
+    version: args.version,
+    url: args.url,
+    blackbox: true,
+    workspacesDir,
+    taskQueue,
+    workflowId,
+    containerName,
+    envFlags: buildEnvFlags(),
+    ...(config && { config }),
+    ...(openapiSpec && { openapiSpec }),
+    ...(modelsConfig && { modelsConfig }),
+    ...(promptsDir && { promptsDir }),
+    ...(outputDir && { outputDir }),
+    workspace,
+    ...(args.pipelineTesting && { pipelineTesting: true }),
+    ...(args.keepContainer && { keepContainer: true }),
+    ...(args.authOnly && { authOnly: true }),
+    ...(args.validateModel && { validateModel: true }),
+    ...(shouldUsePiAuth() && { piAuthHostPath: resolveHostPiAuthPath() }),
+  });
+
+  const dockerExitCode = await new Promise<number>((resolve) => {
+    proc.once('exit', (code) => resolve(code ?? 1));
+    proc.once('error', () => resolve(1));
+  });
+  if (dockerExitCode !== 0) {
+    spinner.error('Could not start the blackbox scan');
+    process.exit(1);
+  }
+
+  // Stop the worker only if the scan hasn't registered yet (e.g. Ctrl-C mid-startup or a timeout).
+  let started = false;
+  let cleaned = false;
+  const stopWorker = (): void => {
+    if (cleaned || started) return;
+    cleaned = true;
+    spinner.stop('Stopping scan');
+    try {
+      execFileSync('docker', ['stop', containerName], { stdio: 'pipe' });
+    } catch {
+      // Container may have already exited
+    }
+    if (args.keepContainer) {
+      printPreservedContainerHint(containerName);
+    }
+  };
+  process.on('SIGINT', () => {
+    stopWorker();
+    process.exit(0);
+  });
+  process.on('SIGTERM', () => {
+    stopWorker();
+    process.exit(0);
+  });
+  process.on('exit', stopWorker);
+
+  // 5. Poll for the workflow to register in session.json, then hold until it clears its startup
+  //    phases before declaring the scan started. A preflight failure — model credentials, target
+  //    reachability, cyber access, or app login — is reported here with a non-zero exit instead of
+  //    after the scan was announced as started.
+  const sessionJson = resolveRunFile(workspacePath, 'session.json');
+  const startedLabel = args.authOnly
+    ? `Validating authentication — ${workspace}`
+    : args.validateModel
+      ? `Validating model — ${workspace}`
+      : `Blackbox scan started — ${workspace}`;
+  const couldNotStartLabel = args.authOnly
+    ? 'Authentication validation failed'
+    : args.validateModel
+      ? 'Model validation failed'
+      : 'The blackbox scan could not start';
+
+  spinner.message('Waiting for the scan to start');
+  for (let attempts = 0; attempts < 60; attempts++) {
+    // A failure before the workflow exists leaves its reason here; surface it instead of timing out.
+    const startupError = readStartupError(startupErrorPath);
+    if (startupError) {
+      cleaned = true; // The worker already exited; nothing to stop.
+      spinner.error(couldNotStartLabel);
+      printStartupError(startupError);
+      process.exit(1);
+    }
+
+    let registered = false;
+    try {
+      // Fresh: session.json appears with originalWorkflowId. Resume: the newest resumeAttempts entry.
+      const session = JSON.parse(fs.readFileSync(sessionJson, 'utf-8'));
+      const resumeAttempts: { workflowId?: string }[] = session.session?.resumeAttempts ?? [];
+      registered = (resumeAttempts.at(-1)?.workflowId ?? session.session?.originalWorkflowId) === workflowId;
+    } catch {
+      // session.json is written the moment the workflow is submitted; keep waiting until then.
+    }
+
+    if (registered) {
+      started = true;
+      try {
+        clearPendingWorkflowIdentity(workspacePath, taskQueue);
+      } catch {
+        warn(`Scan ${workspace} started, but its launch record could not be removed.`);
+      }
+      spinner.message(PREFLIGHT_LABEL);
+      const spec = resolveModelSpec();
+      const providerId = typeof spec === 'string' ? '' : spec.providerId;
+      // Cyber-access verification runs only for these providers, so its label is shown only for them.
+      const showCyberAccess =
+        providerId === 'anthropic' || providerId === 'openai' || providerId === 'openai-codex' || providerId === 'xai';
+      const outcome = await awaitBlackboxStartupOutcome(workflowId, (label) => spinner.message(label), {
+        showCyberAccess,
+        showAppLogin: !args.follow,
+      });
+      if (outcome.kind === 'failed') {
+        spinner.error(couldNotStartLabel);
+        printScanStartFailure(outcome.message);
+        process.exit(1);
+      }
+
+      spinner.stop(startedLabel);
+      printInfo(args, workspace, undefined, workspacesDir);
+      const follow = args.follow || args.authOnly || args.validateModel;
+      if (follow) {
+        await followBlackboxScan(workspace, workspacesDir, args.authOnly || args.validateModel);
+      }
+      return;
+    }
+    await sleep(2000);
+  }
+
+  spinner.error('Timed out waiting for the blackbox scan to start');
+  process.exit(1);
+}
+
+/**
+ * Follow a just-started blackbox scan (for `--follow` / `--validate-*`, aimed at CI): stream its log
+ * while Temporal drives completion, then exit on the workflow outcome — 0 when the scan completed, 1
+ * when it failed or was cancelled, so a red CI build says why. A failed scan closes the workflow as
+ * FAILED; a cancelled one returns a result flagged as cancelled.
+ */
+async function followBlackboxScan(workspace: string, workspacesDir: string, validationOnly: boolean): Promise<never> {
+  const logFile = resolveRunFile(path.join(workspacesDir, workspace), 'workflow.log');
+  const workflowId = resolveWorkflowId(workspace);
+
+  // The worker creates workflow.log as it starts; wait briefly so the first read doesn't
+  // mistake a not-yet-created file for an already-finished scan.
+  for (let attempts = 0; attempts < 30 && !fs.existsSync(logFile); attempts++) {
+    await sleep(1000);
+  }
+
+  if (stdoutIsTerminal()) {
+    const what = validationOnly ? 'validation' : 'scan';
+    console.error(`\n  Following ${what} log (Ctrl-C to stop watching):\n`);
+  }
+
+  let temporalUnreachable = false;
+  const { sawFailure } = await tailUntilComplete(logFile, {
+    ...(workflowId && { workflowId }),
+    onUnreachable: () => {
+      temporalUnreachable = true;
+    },
+  });
+
+  // The tail already printed the diagnostic; reading the outcome would only fail the same way.
+  if (temporalUnreachable) {
+    process.exit(1);
+  }
+
+  if (!workflowId) {
+    fail('Scan finished but its workflow id could not be resolved from session.json.');
+  }
+
+  try {
+    const outcome = await getBlackboxTerminalOutcome(workflowId);
+    if (outcome.kind === 'failed') {
+      // Print the reason only when the streamed log didn't already show the worker's failure
+      // summary — otherwise the worker crashed before writing it, and this is the only report.
+      if (!sawFailure) {
+        console.error(`\nScan failed:\n${indentFailureSegments(blackboxFailureMessage(outcome))}`);
+      }
+      process.exit(1);
+    }
+    // An operator cancellation returns a result; it exits non-zero so it reaches the caller's exit code.
+    if (outcome.result.cancelled === true) {
+      process.exit(1);
+    }
+    process.exit(0);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    fail('Could not read the scan outcome from Temporal at 127.0.0.1:7233.', `  ${detail}`);
+  }
+}
+
 export async function start(args: StartArgs): Promise<void> {
   // Validation-only runs are short and have no report to come back for, so they always stream to the end.
   const validationOnly = args.authOnly || args.validateModel;
@@ -289,6 +656,13 @@ export async function start(args: StartArgs): Promise<void> {
     return;
   }
 
+  // --blackbox runs the DAST engine, which reads no source code. It has its own worker entrypoint
+  // and workspace lifecycle, so it branches here rather than through the pentest launch path.
+  if (args.blackbox) {
+    await startBlackbox(args);
+    return;
+  }
+
   // 1. Resolve non-mutating inputs and classify the workspace before changing it.
   initHome();
   loadEnv();
@@ -302,6 +676,10 @@ export async function start(args: StartArgs): Promise<void> {
   }
   const repo = resolveRepo(args.repo);
   const config = args.config ? resolveConfig(args.config) : undefined;
+  const checkedConfig = config ? checkConfigFile(config.hostPath, 'white-box') : undefined;
+  if (args.authOnly && !checkedConfig?.config.authentication) {
+    fail('--validate-auth needs a config file with an authentication block.');
+  }
   const modelsConfig = args.modelsConfig ? resolveModelsConfig(args.modelsConfig) : undefined;
   const workspacesDir = getWorkspacesDir();
   if (args.workspace !== undefined && !/^(?=.{1,100}$)[a-z0-9]+(?:[_-][a-z0-9]+)*$/.test(args.workspace)) {
@@ -350,6 +728,9 @@ export async function start(args: StartArgs): Promise<void> {
     displaySplash(bannerVersion);
   } else {
     displayPlainBanner(bannerVersion);
+  }
+  if (checkedConfig?.ignoredFieldsNotice) {
+    p.log.warn(checkedConfig.ignoredFieldsNotice);
   }
   fs.mkdirSync(workspacesDir, { recursive: true });
   fs.chmodSync(workspacesDir, 0o777);
@@ -619,6 +1000,9 @@ const PREFLIGHT_LABEL = 'Running preflight checks (LLM credentials, target URL)'
 const CYBER_ACCESS_LABEL = 'Checking cyber access';
 const APP_LOGIN_LABEL = 'Verifying app login with provided credentials';
 
+/** How long `start` waits through startup; past it the scan is treated as started. */
+const STARTUP_WAIT_MS = 5 * 60_000;
+
 /**
  * Drive the startup spinner until the pentest begins, naming the cyber-access verification and the app
  * login while their activity runs. Labels only advance, so a gap between them holds the last step
@@ -631,10 +1015,13 @@ async function awaitStartupOutcome(
   opts: { showCyberAccess: boolean; showAppLogin: boolean },
 ): Promise<PreflightOutcome> {
   // Wait through auth-validation only when naming the login step; otherwise stop once it begins.
-  const startupPhases = opts.showAppLogin ? new Set(['preflight', 'auth-validation']) : new Set(['preflight']);
+  const startupPhases = opts.showAppLogin
+    ? new Set(['preflight', 'browser-preflight', 'auth-validation'])
+    : new Set(['preflight', 'browser-preflight']);
   let rank = 0;
   let label = PREFLIGHT_LABEL;
-  for (let attempts = 0; attempts < 80; attempts++) {
+  const deadline = Date.now() + STARTUP_WAIT_MS;
+  while (Date.now() < deadline) {
     try {
       const lifecycle = await describeWorkflowLifecycle(workflowId);
       if (lifecycle.kind === 'terminal') {
@@ -654,6 +1041,61 @@ async function awaitStartupOutcome(
       onLabel(label);
 
       const progress = await queryProgress(workflowId);
+      if (progress && progress.currentPhase !== null && !startupPhases.has(progress.currentPhase)) {
+        return { kind: 'passed' };
+      }
+    } catch {
+      // Transient query failure; keep waiting within the bound.
+    }
+    await sleep(1500);
+  }
+  return { kind: 'unconfirmed' };
+}
+
+/**
+ * Drive the startup spinner for a blackbox scan until it begins its first real phase, naming the
+ * cyber-access verification and the app login while their activity runs. Passed once the workflow
+ * moves past its setup and auth-validation phases (or closed successfully); failed on a terminal
+ * failure or cancellation; unconfirmed if a query outage outlasts the bound, in which case the
+ * caller treats the scan as started since nothing proved it failed.
+ */
+async function awaitBlackboxStartupOutcome(
+  workflowId: string,
+  onLabel: (label: string) => void,
+  opts: { showCyberAccess: boolean; showAppLogin: boolean },
+): Promise<PreflightOutcome> {
+  // Wait through auth-validation only when naming the login step; otherwise stop once setup clears.
+  const startupPhases = opts.showAppLogin ? new Set(['setup', 'auth_validation']) : new Set(['setup']);
+  let rank = 0;
+  let label = PREFLIGHT_LABEL;
+  const deadline = Date.now() + STARTUP_WAIT_MS;
+  while (Date.now() < deadline) {
+    try {
+      const lifecycle = await describeWorkflowLifecycle(workflowId);
+      if (lifecycle.kind === 'terminal') {
+        const outcome = await getBlackboxTerminalOutcome(workflowId);
+        if (outcome.kind === 'failed') {
+          return { kind: 'failed', message: blackboxFailureMessage(outcome) };
+        }
+        // An operator cancellation returns a result; surface it as a startup failure rather than as started.
+        if (outcome.result.cancelled === true) {
+          return { kind: 'failed', message: 'The scan was cancelled before it started.' };
+        }
+        return { kind: 'passed' };
+      }
+
+      const running = await runningActivityTypes(workflowId);
+      if (opts.showCyberAccess && rank < 1 && running.includes('runCyberAccessVerification')) {
+        rank = 1;
+        label = CYBER_ACCESS_LABEL;
+      }
+      if (opts.showAppLogin && rank < 2 && running.includes('runAuthenticationValidation')) {
+        rank = 2;
+        label = APP_LOGIN_LABEL;
+      }
+      onLabel(label);
+
+      const progress = await queryBlackboxProgress(workflowId);
       if (progress && progress.currentPhase !== null && !startupPhases.has(progress.currentPhase)) {
         return { kind: 'passed' };
       }
@@ -775,7 +1217,7 @@ function printPreservedContainerHint(containerName: string): void {
   console.log('');
 }
 
-function printInfo(args: StartArgs, workspace: string, repoPath: string, workspacesDir: string): void {
+function printInfo(args: StartArgs, workspace: string, repoPath: string | undefined, workspacesDir: string): void {
   const interactive = stdoutIsTerminal();
 
   if (interactive && !args.follow) {
@@ -784,7 +1226,10 @@ function printInfo(args: StartArgs, workspace: string, repoPath: string, workspa
   }
 
   console.log(`  Target:     ${args.url}`);
-  console.log(`  Repository: ${interactive ? repoPath : path.basename(repoPath)}`);
+  // Blackbox scans have no repository mount, so the caller passes undefined to skip this line.
+  if (repoPath !== undefined) {
+    console.log(`  Repository: ${interactive ? repoPath : path.basename(repoPath)}`);
+  }
   console.log(`  Workspace:  ${workspace}`);
   if (args.config) {
     console.log(`  Config:     ${interactive ? path.resolve(args.config) : path.basename(args.config)}`);

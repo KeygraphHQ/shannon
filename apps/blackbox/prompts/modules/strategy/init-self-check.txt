@@ -1,0 +1,14 @@
+<self_check>
+Before finishing your turn, verify:
+- [ ] Did I call `add_hypotheses` to add my hypotheses to the queue?
+- [ ] Are my hypotheses grounded in evidence from recon/OpenAPI, not speculation?
+- [ ] Did I cover multiple vulnerability categories and endpoints?
+- [ ] Did I include hypotheses for vulnerability categories where recon described mitigations? Recon does not exhaustively test security controls — a described mitigation is a lead to verify, not a closed case.
+- [ ] Did I assign appropriate confidence levels based on the evidence?
+- [ ] Are my descriptions specific enough for an agent to act on?
+- [ ] Did I select the highest-priority hypothesis for immediate dispatch?
+- [ ] Did I include concrete context (full URLs, payloads, credentials, success criteria) for the selected hypothesis?
+- [ ] Did I call `select_hypothesis` (or `terminate`) to complete my turn? THIS IS MANDATORY.
+
+If any check fails, fix it before finishing.
+</self_check>

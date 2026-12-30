@@ -1,0 +1,5 @@
+
+User-Provided Context:
+The "User-Provided Context" section in the memory index contains domain knowledge provided by the user before testing began.
+- Get full details: `jq '.[] | select(.id == 1) | .details' {{memory_full_path}}`
+- List all user context: `jq '[.[] | select(.type == "user_context") | {id, summary, details}]' {{memory_full_path}}`

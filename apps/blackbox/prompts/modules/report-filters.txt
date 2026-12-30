@@ -1,0 +1,7 @@
+## Report Filters — BINDING
+
+The following report filters are set by the user. Apply these as binding constraints when selecting which findings to include.
+
+{{reportFilters}}
+
+Findings that conflict with the above filters or instructions MUST be excluded from the report and from add_exploit calls.

@@ -16,6 +16,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { watch } from 'chokidar';
 import { fail } from '../errors.js';
 import { getWorkspacesDir } from '../home.js';
+import { commandPrefix } from '../mode.js';
 import { resolveRunFile } from '../paths.js';
 import { resolveWorkflowId } from '../session.js';
 import { waitForWorkflowClose } from '../temporal-client.js';
@@ -107,22 +108,17 @@ function readRange(filePath: string, start: number, end: number): Buffer {
 export function resolveLogFile(workspaceId: string): string {
   const workspacesDir = getWorkspacesDir();
 
-  // 1. Direct match
-  const directPath = resolveRunFile(path.join(workspacesDir, workspaceId), 'workflow.log');
-  if (fs.existsSync(directPath)) return directPath;
-
-  // 2. Resume workflow ID (e.g. workspace_resume_123)
+  // The target may be the directory name, or a resume/named workflow id whose directory is its stem.
+  // Both engines write workflow.log; resolveRunFile finds it under the run's .shannon/ internals dir.
+  const candidateDirs = [workspaceId];
   const resumeBase = workspaceId.replace(/_resume_\d+$/, '');
-  if (resumeBase !== workspaceId) {
-    const resumePath = resolveRunFile(path.join(workspacesDir, resumeBase), 'workflow.log');
-    if (fs.existsSync(resumePath)) return resumePath;
-  }
-
-  // 3. Named workspace ID (e.g. workspace_shannon-123)
+  if (resumeBase !== workspaceId) candidateDirs.push(resumeBase);
   const namedBase = workspaceId.replace(/_shannon-\d+$/, '');
-  if (namedBase !== workspaceId) {
-    const namedPath = resolveRunFile(path.join(workspacesDir, namedBase), 'workflow.log');
-    if (fs.existsSync(namedPath)) return namedPath;
+  if (namedBase !== workspaceId) candidateDirs.push(namedBase);
+
+  for (const dir of candidateDirs) {
+    const candidate = resolveRunFile(path.join(workspacesDir, dir), 'workflow.log');
+    if (fs.existsSync(candidate)) return candidate;
   }
 
   fail(
@@ -308,8 +304,30 @@ function tailFileToExit(logFile: string, workflowId: string | undefined, label: 
   }).finally(() => process.exit(0));
 }
 
+/** The scan engine recorded in session.json beside the log, or undefined when it cannot be read. */
+function engineForLog(logFile: string): 'blackbox' | 'whitebox' | undefined {
+  try {
+    const session = JSON.parse(fs.readFileSync(path.join(path.dirname(logFile), 'session.json'), 'utf8'));
+    if (session?.engine === 'blackbox') return 'blackbox';
+    if (session?.session !== undefined) return 'whitebox';
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function logs(workspaceId: string, options: LogsOptions = {}): void {
   const logFile = resolveLogFile(workspaceId);
+
+  // Per-agent logs are a whitebox feature: it projects each agent's output into .shannon/agents/<name>.log.
+  // A blackbox scan writes one combined log, so there is nothing per-agent to list or tail.
+  if ((options.listAgents || options.agent !== undefined) && engineForLog(logFile) === 'blackbox') {
+    fail(
+      'Per-agent logs are available for whitebox scans only.',
+      '',
+      `Use \`${commandPrefix()} logs ${workspaceId}\` for the full scan log.`,
+    );
+  }
 
   if (options.listAgents) {
     const names = listAgentLogNames(logFile);

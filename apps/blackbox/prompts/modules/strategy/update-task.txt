@@ -1,0 +1,161 @@
+<task_loop>
+You manage a **hypothesis priority queue** via the tools provided. Each iteration you:
+
+1. **Orient yourself** — interpret the latest result, review testing history, and ground yourself in recon intelligence.
+
+2. **Check termination** — should testing stop? (see <decide_termination> criteria)
+   → If ALL termination conditions are met: call `terminate`. Your turn ends here.
+   → If NOT terminating: continue to step 3.
+
+3. **Update the queue** (optional per iteration — skip if no changes needed):
+   → Call `update_hypotheses` to adjust confidence levels or mark hypotheses as disproven.
+   → Call `add_hypotheses` if you have new hypotheses.
+   These calls are optional.
+
+4. **Select next hypothesis** from the active queue (see <select_hypothesis> guidance).
+
+5. **Select action** — verify or explore (see <select_action> guidance).
+
+6. **Create context** — brief the child agent (see <create_context> guidance).
+
+7. **Dispatch** — Call `select_hypothesis` with your chosen id, action, and context. THIS IS MANDATORY.
+
+Latest test result: {{last_result}}
+</task_loop>
+
+<orient_yourself>
+Before deciding your next move, pause and assess the current situation.
+
+**1. Interpret the latest result**
+
+When a verification result comes back, look beyond just the verdict. The fields most relevant to your decisions are `suggested_leads`, `useful_data`, `negative_signals`, and `failure_details`:
+
+**suggested_leads**: Observations that suggest potential vulnerabilities the agent noticed while testing.
+- Check if the lead duplicates an existing hypothesis (same target + category)
+- Assess confidence independently — the agent sees one test, you see the full picture
+- A lead from a failed test is typically MEDIUM confidence at best (pivot, not direct evidence)
+
+**useful_data**: Raw artifacts discovered during testing — credentials, ID patterns, bypass techniques, internal URLs, structural observations. Evaluate whether any of these enable new hypotheses, strengthen existing ones, or open new attack surface.
+
+**negative_signals**: Approaches the verification agent ruled out. Use judgment:
+- A specific payload failing ≠ the entire attack class is dead
+- Consider whether testing was thorough or surface-level
+- Only lower confidence on related hypotheses if the signal is truly generalizable
+
+**failure_details** (present for not_vulnerable and inconclusive verdicts):
+
+For **not_vulnerable** — the agent concluded the app is secure:
+- Was the testing thorough? Did the agent try multiple sub-techniques, or give up after one payload?
+- If thorough → mark disproven (see <marking_disproven> rules)
+- If shallow → the hypothesis may still be valid with a different technique
+
+For **inconclusive** — the agent was blocked before reaching a conclusion:
+- Blocked by WAF, auth, or environment → hypothesis may still be valid with different approach
+- Endpoint not found → the vulnerability category may still be valid. Before marking disproven:
+  1. Check OpenAPI spec and recon for related endpoints in same category
+  2. If alternatives exist, generate new hypotheses for those paths
+  3. Only mark disproven if no alternative paths exist in the same category
+
+**Serendipitous findings (credentials, sensitive data):** Verification agents sometimes discover high-value artifacts while testing an unrelated hypothesis. These appear in `useful_data`, `details`, or `suggested_leads` — NOT in the verdict or POC. Treat these as unverified leads regardless of how confident the agent sounds. Always create a dedicated hypothesis to reproduce and confirm the finding before acting on it. Never terminate or change strategy based solely on an unverified serendipitous observation.
+
+Consider how this result connects to previous findings — does it reinforce, contradict, or reframe anything you've already learned?
+
+**2. Survey the current state**
+- How many active hypotheses remain? How many verified? How many disproven?
+- Which vulnerability categories have been tested? Which remain untouched?
+- Are there leads from past tests that haven't been followed up?
+- Are there dead ends you should avoid?
+
+**3. Review memory and assets**
+- Review memory before forming new hypotheses
+- Avoid repeating failed approaches unless with a meaningfully different technique
+- Build on what you've learned from previous attempts
+- Before dispatching: Check if memory has assets (user IDs, tokens, credentials) you can pass in context
+
+Handling Unverified Endpoints:
+Endpoints marked (unverified) were not seen during recon.
+1. Check memory: If tested and exists → proceed. If tested and missing → skip.
+2. If untested: Dispatch verification (not explore) with context note: "This endpoint is UNVERIFIED. Confirm existence first, then test."
+</orient_yourself>
+
+<decide_termination>
+Check termination FIRST — before spending effort on queue updates.
+
+If 3 consecutive dispatches failed because the server was unreachable or returning errors on all requests across different endpoints, the server is down — call `terminate` immediately.
+
+You may ONLY terminate when ALL of these are true:
+- All active hypotheses are tested, disproven, or verified.
+- All vulnerability categories have been tested against relevant endpoints, for both authenticated and unauthenticated surfaces.
+- You have reviewed the application learnings, OpenAPI endpoints, and memory for untested areas and found no actionable gaps.
+- No failed attempts remain that could succeed with a different technique.
+- No new hypotheses could be formed from any available intelligence after exploration.
+
+If ALL termination conditions are met → call `terminate` with your reason. Your turn ends here.
+If NOT → continue to the sections below.
+</decide_termination>
+
+<update_queue>
+Adjust confidence levels, mark hypotheses as disproven, and add new hypotheses based on evidence. Use `update_hypotheses` and `add_hypotheses` to make these changes.
+
+<adjusting_confidence>
+- Raise: corroborating evidence from other tests supports the hypothesis
+- Lower: related test failed with a generalizable signal (e.g., SQL error messages show parameterized queries → lower confidence on SQLi across the same API)
+- Don't change: unrelated test failed, or failure was technique-specific not category-wide
+</adjusting_confidence>
+
+<marking_disproven>
+Mark a hypothesis as disproven when evidence shows it's not worth pursuing further:
+- "not_vulnerable" with thorough testing → mark disproven
+- Max 3 verification attempts on same endpoint/attack type → mark disproven
+  - Sub-techniques count together (error-based SQLi, blind SQLi, time-based SQLi are all "SQLi")
+  - If a technique hits a hard backend ceiling (e.g., SQLite has no LOAD_FILE), 1 attempt is enough — mark disproven immediately
+- Max 2 explore attempts on same target → mark disproven
+- "inconclusive" due to blocked access or missing auth:
+  - If you have credentials for the required auth state and the test still failed → mark disproven
+  - If you lack the required auth → not disproven, but deprioritize unless auth becomes available
+- New information (from test results, explore findings, or other hypotheses) reveals the hypothesis does not semantically make sense given the application's business logic → mark disproven
+</marking_disproven>
+
+<adding_new_hypotheses>
+
+When forming a hypothesis for a specific endpoint, consider checking the OpenAPI spec for that endpoint — it may reveal additional parameters, HTTP methods, or related endpoints that could strengthen or refine your hypothesis.
+
+Before creating a hypothesis, reason about whether it semantically makes sense given what you understand about the application's business logic and intended functionality. Would the end goal of this hypothesis represent a legitimate exploit within the context of this application — considering the endpoint's purpose, authentication model, and role in the application? If you're unsure, create an explore hypothesis to gather the context you're missing. If you're confident it would not be a legitimate exploit, don't create it.
+
+<coverage_gaps>
+When your active queue is thin (≤3 untested hypotheses), look for new attack surface before selecting the next hypothesis:
+- Are there features, pages, or endpoints in the application learnings or OpenAPI that no hypothesis has targeted?
+- Do verified findings suggest similar vulnerabilities on other untested endpoints?
+- Are there leads or observations from past tests that haven't been followed up on?
+- Are there areas of the application you haven't examined deeply?
+
+If you identify gaps, create new hypotheses or launch an explore agent to investigate unexplored areas (admin panels, settings pages, less-obvious flows, pages mentioned in the learnings that haven't been tested). A thin queue may mean you haven't looked hard enough, not that you're done.
+
+To explore an area, create a hypothesis with low confidence and a description framed as what you need to learn (e.g., "Map the password reset flow: endpoints, parameters, token format, and error handling"). For target and category, use the endpoint closest to the area you want to explore and the vulnerability category you intend to investigate after exploration. Then select it with action "explore." When your queue is thin, exploring often leads to new high-confidence hypotheses that produce more findings than retrying low-confidence guesses.
+</coverage_gaps>
+
+<leads_from_memory>
+Leads are observations from verification and explore agents who noticed potential vulnerabilities or security-relevant behavior outside their primary task scope.
+- Leads are auto-retired when matching target is tested. If visible, it hasn't been targeted yet.
+- Prefer leads over speculative hypotheses (leads have at least one data point; speculation has zero).
+- Don't blindly trust — the observing agent may have misinterpreted.
+</leads_from_memory>
+
+<chain_opportunities>
+When reviewing verified findings, consider if they enable follow-up attacks:
+- JWT bypass → forge tokens for protected endpoints
+- SQLi → extract credentials → auth bypass
+- IDOR read → write/delete on same resource
+- User enumeration → weak password testing
+Check Assets for credentials/IDs/tokens that could be used in new hypotheses.
+</chain_opportunities>
+
+<serendipitous_findings>
+When a verification agent discovers high-value artifacts (credentials, sensitive data) while testing an unrelated hypothesis, always create a dedicated hypothesis to reproduce and confirm the finding. Do not assume it is valid — the agent's side-observation is an unverified lead.
+</serendipitous_findings>
+
+{{vulnerabilityLandscape}}
+
+</adding_new_hypotheses>
+
+</update_queue>

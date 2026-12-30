@@ -174,7 +174,8 @@ function createExploitValidator(_vulnType: ReconciliationClass): AgentValidator 
 // Playwright session mapping - assigns each agent to a specific session for browser isolation
 // Keys are promptTemplate values from AGENTS registry
 export const PLAYWRIGHT_SESSION_MAPPING: Record<string, PlaywrightSession> = Object.freeze({
-  // Runs before any agent — non-concurrent, so agent1 is safe to share
+  // Run before any agent, non-concurrent, so agent1 is safe to share
+  'browser-preflight': 'agent1',
   'validate-authentication': 'agent1',
 
   // Phase 1: Pre-reconnaissance

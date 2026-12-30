@@ -815,7 +815,10 @@ export class WorkflowLogger {
 
     // Concurrent, non-agent plumbing (finding reconciliation, and a rare catch-all) whose spend is
     // inside Total Cost but never itemized above. Grouped so it stays legible as keys evolve.
-    const backgroundGroups = operationalGroups.filter((group) => group.key !== 'agentic-sast');
+    // Preflight and Agentic SAST have their own rows elsewhere; their cost still counts in the total.
+    const backgroundGroups = operationalGroups.filter(
+      (group) => group.key !== 'agentic-sast' && group.key !== 'preflight',
+    );
     if (backgroundGroups.length > 0) {
       lines.push('', 'Background Work:');
       for (const group of backgroundGroups) {

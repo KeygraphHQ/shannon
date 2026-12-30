@@ -12,7 +12,7 @@
  */
 
 /** The buckets operational (non-agent) spend is grouped into for the completion summary. */
-export type OperationalGroupKey = 'agentic-sast' | 'reconciliation' | 'other';
+export type OperationalGroupKey = 'preflight' | 'agentic-sast' | 'reconciliation' | 'other';
 
 export interface OperationalGroupTotal {
   readonly key: OperationalGroupKey;
@@ -33,16 +33,23 @@ export interface OperationalStageTiming {
 }
 
 const OPERATIONAL_GROUP_LABELS: Readonly<Record<OperationalGroupKey, string>> = {
+  preflight: 'Preflight checks',
   'agentic-sast': 'Agentic SAST',
   reconciliation: 'Finding reconciliation',
   other: 'Background task',
 };
 
 // Stable render order; a group only appears when it has at least one metric.
-const OPERATIONAL_GROUP_ORDER: readonly OperationalGroupKey[] = ['agentic-sast', 'reconciliation', 'other'];
+const OPERATIONAL_GROUP_ORDER: readonly OperationalGroupKey[] = [
+  'preflight',
+  'agentic-sast',
+  'reconciliation',
+  'other',
+];
 
 /** Classify an operational metric key by its generated prefix; anything unexpected folds into `other`. */
 function operationalGroupKey(metricKey: string): OperationalGroupKey {
+  if (metricKey === 'preflight' || metricKey.startsWith('preflight:')) return 'preflight';
   if (metricKey.startsWith('agentic-sast:')) return 'agentic-sast';
   if (metricKey.startsWith('reconciliation:')) return 'reconciliation';
   return 'other';
@@ -54,6 +61,7 @@ function operationalGroupKey(metricKey: string): OperationalGroupKey {
  * `reconciliation:<class>`. So match the bare family name as well as its colon-prefixed children.
  */
 function operationalStageGroupKey(stageKey: string): OperationalGroupKey {
+  if (stageKey === 'preflight' || stageKey === 'cyber-access') return 'preflight';
   if (stageKey === 'agentic-sast' || stageKey.startsWith('agentic-sast:')) return 'agentic-sast';
   if (stageKey === 'reconciliation' || stageKey.startsWith('reconciliation:')) return 'reconciliation';
   return 'other';

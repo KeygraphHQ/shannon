@@ -21,7 +21,7 @@
 
 ### Shannon is an autonomous, AI pentester for web applications and APIs.
 
-It analyzes your source code, identifies attack paths, and executes real exploits to prove vulnerabilities before they reach production. **No exploit, no report.**
+It analyzes your source code, identifies attack paths, and executes real exploits to prove vulnerabilities before they reach production. No source code? It can also pentest the running application. **No exploit, no report.**
 
 **This repository is Shannon: the full open-source agent, run locally from your command line.**
 
@@ -62,6 +62,8 @@ npx @keygraph/shannon@latest
   - [GitHub Actions](#github-actions)
 - [Editions](#editions)
 - [Architecture](#architecture)
+  - [White-box mode](#white-box-mode)
+  - [Black-box mode](#black-box-mode)
 - [Documentation](#documentation)
 - [Safety, Scope, and Limitations](#safety-scope-and-limitations)
 - [License](#license)
@@ -83,6 +85,8 @@ npx @keygraph/shannon@latest
 Shannon is an autonomous AI pentester developed by [Keygraph](https://keygraph.io/?utm_source=github&utm_medium=referral&utm_campaign=shannon_oss_2026q4&utm_content=readme_intro). It performs security testing of web applications and their underlying APIs by combining source-code analysis with live exploitation.
 
 Shannon analyzes your web application's source code to identify potential attack vectors, then uses browser automation and command-line tools to execute real exploits against the running application and its APIs. Only vulnerabilities with a working proof-of-concept are included in the final report.
+
+Without the source code, Shannon's black-box mode tests the running application: it explores the application in a real browser, records its traffic, and forms and tests hypotheses against it, with the same proof-by-exploitation rule. See [Scan modes](https://github.com/KeygraphHQ/shannon/blob/main/docs/scan-modes.md#black-box-scans).
 
 Shannon is the agent. This repository is Shannon, the open-source pentester you run yourself. The same Shannon also powers Keygraph's commercial editions, [Pro and Enterprise](https://keygraph.io/pricing?utm_source=github&utm_medium=referral&utm_campaign=shannon_oss_2026q4&utm_content=readme_intro_pricing). See [Editions](#editions) for how Shannon compares with Pro, Enterprise, and the Community Program.
 
@@ -161,6 +165,16 @@ npx @keygraph/shannon@latest start \
 
 Shannon pulls the worker image from Docker Hub, starts the required local infrastructure, mounts the target repository read-only inside an ephemeral worker container, and writes results to a local workspace.
 
+No source code? Run a black-box scan of the running application instead. It needs no repository:
+
+```bash
+npx @keygraph/shannon@latest start \
+  -u https://your-app.com \
+  --blackbox
+```
+
+See [Scan modes](https://github.com/KeygraphHQ/shannon/blob/main/docs/scan-modes.md) for how white-box and black-box scans compare and what each needs.
+
 For source builds, authenticated scans, provider-specific setup, and platform notes, see [Documentation](#documentation).
 
 > [!TIP]
@@ -175,14 +189,15 @@ For source builds, authenticated scans, provider-specific setup, and platform no
 ## Key Capabilities
 
 - **No exploit, no report**: Reports only vulnerabilities confirmed with a reproducible proof of concept, reducing speculative scanner noise.
-- **Advanced code analysis**: Maps architecture, trust boundaries, interfaces, data flows, and critical assets before sending credible attack paths to live pentesting agents.
+- **Advanced code analysis**: In white-box scans, maps architecture, trust boundaries, interfaces, data flows, and critical assets before sending credible attack paths to live pentesting agents.
 - **Autonomous execution**: Runs reconnaissance, analysis, exploitation, and reporting from a single command.
 - **Live terminal experience**: Simplifies scan setup and shows agent progress and results without exposing orchestration logs.
+- **Black-box mode**: Pentests a running application with no source code, exploring it in a real browser and building an OpenAPI description from the traffic it records. See [Scan modes](https://github.com/KeygraphHQ/shannon/blob/main/docs/scan-modes.md#black-box-scans).
 - **Authenticated testing**: Supports credentials, login flows, TOTP, email authentication, focus areas, and rules of engagement through configuration.
-- **OWASP-focused coverage**: Tests for exploitable injection, XSS, SSRF, broken authentication, and broken authorization.
+- **OWASP-focused coverage**: Tests for exploitable injection, XSS, SSRF, broken authentication, and broken authorization. Black-box scans also cover issues such as CSRF, CORS misconfiguration, open redirects, and known vulnerabilities in the fingerprinted stack.
 - **Resumable workspaces**: Resumes interrupted scans without repeating completed work.
 - **Native CI/CD integrations**: Runs through the official GitHub Action or GitLab CI/CD component, preserves artifacts, publishes findings, and gates releases on proven vulnerabilities.
-- **Multi-format reports**: Produces evidence-rich PDF and Markdown reports plus JSON and SARIF 2.1.0. SARIF is enabled by default for exploit-mode scans.
+- **Multi-format reports**: Produces evidence-rich PDF and Markdown reports plus JSON and SARIF 2.1.0. SARIF is enabled by default for white-box exploit-mode scans.
 - **Provider agnostic and BYOK**: Supports Anthropic, OpenAI, xAI, AWS Bedrock, compatible APIs and LLM gateways, and local models served through Ollama, vLLM, or LM Studio.
 - **Private by design**: Runs in your infrastructure, stores results locally, and sends model requests directly to your chosen endpoint. A local endpoint keeps data inside your environment.
 
@@ -245,7 +260,7 @@ See the [Shannon GitHub Action documentation](https://github.com/KeygraphHQ/shan
 
 | Edition | What it is | Price |
 | --- | --- | --- |
-| **Shannon** (open source) | This repository. A complete autonomous pentester you run yourself, locally or in CI/CD, against an application whose source code you have. Well suited to individual developers and small teams. | Open source under AGPL-3.0. You pay only your own model costs. |
+| **Shannon** (open source) | This repository. A complete autonomous pentester you run yourself, locally or in CI/CD, from an application's source code or, in black-box mode, from the running application alone. Well suited to individual developers and small teams. | Open source under AGPL-3.0. You pay only your own model costs. |
 | **Community Program** | Keygraph Pro at no cost, for U.S.-based 501(c)(3) nonprofits and for seed or pre-Series-A startups with 20 or fewer active developers. | $0 in cloud service fees while you qualify. |
 | **Pro** | Keygraph's cloud-hosted edition, managed by Keygraph, with every module included. | $50 per active developer per month. |
 | **Enterprise** | Everything in Pro, self-hosted in your own environment or fully air-gapped. | Custom. |
@@ -254,19 +269,20 @@ See [keygraph.io/pricing](https://keygraph.io/pricing?utm_source=github&utm_medi
 
 **Pro**, **Enterprise**, and the **Community Program** are powered by an enhanced, enterprise-grade version of the Shannon engine, and all three add:
 
-- **Black-box pentesting**: tests the running application from the outside, with no source code needed.
 - **Dependency (SCA) and secret checks**: SCA with reachability, and secrets scanning that includes repository history.
 - **Findings management**: one record per vulnerability per repository across scans and scanners, with status history, owners, SLAs, and dashboards.
 - **Fix pull requests and retests**: reviewable fix pull requests, with each fix verified by re-analysis and exploit replay, without a full rescan.
 - **Jira and access control**: two-way Jira sync, SSO, RBAC, and audit logs.
 
-No source code? Use the [Blackbox Pentester](https://keygraph.io/agentic-blackbox-pentester?utm_source=github&utm_medium=referral&utm_campaign=shannon_oss_2026q4&utm_content=readme_editions_blackbox).
-
 [Compare Shannon, Pro, and Enterprise in detail →](https://github.com/KeygraphHQ/shannon/blob/main/docs/keygraph-platform.md)
 
 ## Architecture
 
-Shannon combines multi-stage security code analysis with live reconnaissance and exploitation:
+Shannon runs in one of two modes: white box, which reads the source code (`-r <repo>`), and black box, which works from the running application alone (`--blackbox`).
+
+### White-box mode
+
+A white-box scan combines multi-stage security code analysis with live reconnaissance and exploitation:
 
 ```mermaid
 flowchart TD
@@ -296,9 +312,34 @@ Stage by stage:
 5. **Validation** throws out every candidate Shannon can't demonstrate.
 6. **Reporting** produces PDF and Markdown reports with the evidence attached, plus structured JSON and SARIF for downstream systems.
 
-Only live-validated vulnerabilities become Shannon pentest findings or count toward CI/CD severity gates.
+### Black-box mode
 
-Each scan runs in an ephemeral Docker container with an isolated workspace and per-invocation orchestration.
+A black-box scan combines live reconnaissance with hypothesis-driven exploitation:
+
+```mermaid
+flowchart TD
+    APP["Running application"] --> RECON["Reconnaissance<br/>(browser + recorded traffic)"]
+    RECON --> MAP["Endpoint mapping<br/>(OpenAPI)"]
+    MAP -- "Observed endpoints" --> LOOP["Strategy loop<br/>(hypotheses)"]
+    LOOP -- "Next hypothesis" --> AGENTS["Verification and explore agents"]
+    AGENTS -- "Result" --> LOOP
+
+    AGENTS -- "Exploit demonstrated" --> REPORT["Reporting<br/>PDF · Markdown"]
+    AGENTS -- "No exploit demonstrated" --> DROP["Discard"]
+```
+
+Stage by stage:
+
+1. **Reconnaissance** explores the running application in a real browser, records its traffic, and fingerprints the technology stack.
+2. **Endpoint mapping** turns the recorded traffic into an OpenAPI description, merged with your own spec if you supplied one.
+3. **The strategy loop** forms hypotheses about likely vulnerabilities and picks the next one to test.
+4. **Verification and explore agents** attempt real proof-of-concept attacks or gather more information, feeding each result back to the loop.
+5. **Validation** throws out every hypothesis Shannon can't demonstrate.
+6. **Reporting** produces PDF and Markdown reports with the evidence attached.
+
+In both modes, only live-validated vulnerabilities become Shannon pentest findings or count toward CI/CD severity gates, and each scan runs in an ephemeral Docker container with an isolated workspace and per-invocation orchestration.
+
+See [Scan modes](https://github.com/KeygraphHQ/shannon/blob/main/docs/scan-modes.md) for both flows side by side, with configuration and outputs for each.
 
 ## Documentation
 
@@ -308,13 +349,14 @@ Use these guides for operational detail:
 | Guide                                                     | Use it for                                                                                                                                                                |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Source build and CLI commands](https://github.com/KeygraphHQ/shannon/blob/main/docs/development.md)      | Cloning, building, common commands, output paths, and local development.                                                                                                  |
+| [Scan modes](https://github.com/KeygraphHQ/shannon/blob/main/docs/scan-modes.md)                          | White-box scans from source code and black-box scans (`--blackbox`) of a running application: when to use each, how they work, settings, outputs, and resuming. |
 | [Configuration](https://github.com/KeygraphHQ/shannon/blob/main/docs/configuration.md)                    | Authenticated testing, login flows, rules of engagement, and report filters.                                                                                              |
 | [AI providers](https://github.com/KeygraphHQ/shannon/blob/main/docs/ai-providers.md)                      | Selecting the model, the supported providers (Anthropic, OpenAI, xAI, AWS Bedrock, and any other Pi-supported provider), and custom LLM gateways.                             |
 | [Platforms and networking](https://github.com/KeygraphHQ/shannon/blob/main/docs/platforms.md)             | Windows/WSL2, Linux, macOS, Docker networking, local apps, and custom hostnames.                                                                                          |
 | [Workspaces and resuming](https://github.com/KeygraphHQ/shannon/blob/main/docs/workspaces.md)             | Naming workspaces, resuming interrupted scans, and workspace storage.                                                                                                     |
 | [Safety and limitations](https://github.com/KeygraphHQ/shannon/blob/main/docs/safety.md)                  | Authorized-use requirements, non-production guidance, mutative effects, cost, and model caveats.                                                                          |
 | [Coverage and roadmap](https://github.com/KeygraphHQ/shannon/blob/main/docs/coverage-roadmap.md)          | Current vulnerability coverage and planned work.                                                                                                                          |
-| [Pro and Enterprise](https://github.com/KeygraphHQ/shannon/blob/main/docs/keygraph-platform.md)           | Shannon compared with Pro, Enterprise, and the Community Program: black-box pentesting, SCA and secrets, findings management, fix pull requests, retests, Jira, and deployment. |
+| [Pro and Enterprise](https://github.com/KeygraphHQ/shannon/blob/main/docs/keygraph-platform.md)           | Shannon compared with Pro, Enterprise, and the Community Program: SCA and secrets, findings management, fix pull requests, retests, Jira, and deployment. |
 
 
 
@@ -330,8 +372,8 @@ Important limitations:
 - Shannon is tuned for fast, code-informed pentesting in everyday development and CI/CD. Exhaustive agentic SAST, broader scanner coverage, centralized governance, and full-lifecycle vulnerability management are delivered through Pro, Enterprise, and the Community Program.
 - Findings still require human review. LLM-generated reports can contain weakly supported or incorrect details.
 - Anthropic, OpenAI, xAI, and AWS Bedrock are built-in providers, and any other provider in the harness catalogue works too — each reachable through a custom base URL that points it at a proxy or LLM gateway. Model capability varies, and a model that does not follow Shannon's instructions or tool-use constraints reliably will produce weaker results.
-- A full run can take roughly 1 to 1.5 hours and may incur LLM API costs depending on model pricing and application complexity.
-- Do not scan untrusted or adversarial codebases. AI-powered tools that read source code can be exposed to prompt injection.
+- A full run can take roughly 1 to 1.5 hours and may incur LLM API costs depending on model pricing and application complexity. A black-box scan works through up to 40 iterations and can take several hours on a large application.
+- Do not scan untrusted or adversarial codebases. AI-powered tools that read source code can be exposed to prompt injection. In black-box scans, content in the target's pages and responses can try to steer the agents in the same way.
 
 Read the full [Safety and limitations](https://github.com/KeygraphHQ/shannon/blob/main/docs/safety.md) guide before running Shannon in a new environment.
 
@@ -384,7 +426,7 @@ Stay connected:
 
 ### Can I self-host Shannon?
 
-Yes. Shannon runs inside your infrastructure in an ephemeral worker container. It mounts the repository read-only and writes results to a local workspace.
+Yes. Shannon runs inside your infrastructure in an ephemeral worker container. A white-box scan mounts the repository read-only, and every scan writes results to a local workspace.
 
 Keygraph never receives your source code and never proxies your model traffic. Your model requests go straight to the provider or endpoint you configure, and they carry source and application context with them. Point Shannon at a locally hosted endpoint and that traffic stays inside your environment too.
 
@@ -394,7 +436,7 @@ Yes, always. You provide the LLM credentials Shannon uses to run a pentest, in e
 
 ### Does Shannon output SARIF?
 
-Yes. Shannon emits SARIF 2.1.0, the OASIS standard format for static analysis results, alongside structured JSON. Any SARIF consumer reads it: code scanning services, vulnerability management platforms, security dashboards, and CI/CD pipelines. It is written by default on exploit-mode scans; set `report.sarif` to `"false"` in your configuration file to opt out.
+Yes. Shannon emits SARIF 2.1.0, the OASIS standard format for static analysis results, alongside structured JSON. Any SARIF consumer reads it: code scanning services, vulnerability management platforms, security dashboards, and CI/CD pipelines. It is written by default on exploit-mode scans; set `report.sarif` to `"false"` in your configuration file to opt out. Black-box scans don't produce SARIF.
 
 ### Which AI providers does Shannon support?
 
@@ -468,6 +510,15 @@ npx @keygraph/shannon start -u https://example.com -r /path/to/repo
 
 The target repository is mounted read-only inside the worker container.
 
+A black-box scan needs no repository. Pass `--blackbox` instead of `-r`:
+
+```bash
+npx @keygraph/shannon start -u https://example.com --blackbox
+./shannon start -u https://example.com --blackbox
+```
+
+See [Scan modes](https://github.com/KeygraphHQ/shannon/blob/main/docs/scan-modes.md).
+
 ## Common Commands
 
 Monitor progress:
@@ -485,18 +536,21 @@ Source-build equivalents:
 
 ```bash
 ./shannon logs [<workspace>]                 # the combined live log (unchanged default)
-./shannon logs [<workspace>] --agent <name>  # tail one agent's own log
-./shannon logs [<workspace>] --list-agents   # list the agents with their own log
+./shannon logs [<workspace>] --agent <name>  # tail one agent's own log (white-box scans)
+./shannon logs [<workspace>] --list-agents   # list the agents with their own log (white-box scans)
 ./shannon status [<workspace>]
 ./shannon scans
 ./shannon version
 ```
 
-Every scan writes one combined `.shannon/workflow.log` and a per-agent projection of it under
+Every white-box scan writes one combined `.shannon/workflow.log` and a per-agent projection of it under
 `.shannon/agents/`: one file per pipeline agent (`recon.log`, `xss-vuln.log`, …) and one per Capella
 stage (`agentic-sast-research.log`, …). Delegated subagents fold into their parent's file, and a
 Capella stage's concurrent sessions share its file with an inline session label. The combined log
 stays canonical; the per-agent files are best-effort projections.
+
+A black-box scan writes the same `.shannon/workflow.log`, plus a single `.shannon/agent.log` with every agent's
+activity. It has no per-agent files, so `--agent` and `--list-agents` apply to white-box scans only.
 
 Open the Temporal Web UI for detailed monitoring:
 
@@ -541,6 +595,12 @@ npx @keygraph/shannon start -u https://example.com -r /path/to/repo --follow
 # Validate the configured login only, then stop (no pentest or report).
 npx @keygraph/shannon start -u https://example.com -r /path/to/repo -c /path/to/my-config.yaml --validate-auth
 
+# Black-box pentest of the running application, with no repository.
+npx @keygraph/shannon start -u https://example.com --blackbox
+
+# Black-box pentest with a configuration file and a named workspace.
+npx @keygraph/shannon start -u https://example.com --blackbox -c /path/to/my-config.yaml -w q1-dast
+
 # List running and completed scans.
 npx @keygraph/shannon scans
 ```
@@ -554,6 +614,8 @@ Source-build examples:
 ./shannon start -u https://example.com -r /path/to/repo -w q1-audit
 ./shannon start -u https://example.com -r /path/to/repo --follow
 ./shannon start -u https://example.com -r /path/to/repo -c /path/to/my-config.yaml --validate-auth
+./shannon start -u https://example.com --blackbox
+./shannon start -u https://example.com --blackbox -c /path/to/my-config.yaml -w q1-dast
 ./shannon scans
 
 # Rebuild the worker image.
@@ -578,11 +640,294 @@ workspaces/{hostname}_{sessionId}/
 `-- .shannon/                       # internals
     |-- deliverables/               # report source, per-phase analysis, queues
     |-- agents/                     # per-agent log projections, one file per agent/Capella stage
-    |-- prompts/                    # rendered prompts
+    |-- reconciliation/             # finding reconciliation artifacts
     |-- scratchpad/                 # screenshots, scripts
     |-- session.json                # resume state
     `-- workflow.log
 ```
+
+A black-box scan has the same top level, with its own internals under `.shannon/`. See [Black-box output](https://github.com/KeygraphHQ/shannon/blob/main/docs/scan-modes.md#black-box-output).
+
+---
+
+# File: docs/scan-modes.md
+
+# Scan Modes: White Box and Black Box
+
+Shannon pentests a running web application in one of two modes:
+
+- **White box** (the default) reads the application's source code, then attacks the running application to prove what is exploitable. Pass the repository with `-r`.
+- **Black box** (`--blackbox`) tests the running application, the way an external attacker would, with no source code.
+
+Both modes use the same CLI, credentials, configuration file, workspaces, and safety rules, and both report a vulnerability only when Shannon demonstrates it.
+
+## White Box or Black Box?
+
+| | White box | Black box |
+| --- | --- | --- |
+| Start with | `-r <repo>` | `--blackbox` |
+| Needs source code | Yes | No |
+| How it finds vulnerabilities | Reads the code, then attacks the running app | Explores the running app, then forms and tests hypotheses against it |
+| Findings | Proven by exploitation, with code locations | Proven by exploitation, with HTTP-level evidence |
+| Reports | PDF, Markdown, and SARIF | PDF and Markdown |
+| Agentic static analysis | Optional (`agentic_sast`) | Not applicable |
+| Your OpenAPI spec (`openapi`) | Not used | Used |
+| Typical duration | About 1 to 1.5 hours | Up to 40 strategy iterations; several hours on a large app |
+
+**Use white box** when you have the source code. Reading the code lets Shannon find attack paths it would not see from outside, trace each finding to the code, and produce SARIF for code scanning.
+
+**Use black box** when you don't have the source code, or when you want to see what an outside attacker can reach.
+
+## White-Box Scans
+
+### Run a White-Box Scan
+
+```bash
+npx @keygraph/shannon@latest start -u https://your-app.com -r /path/to/your-repo
+```
+
+With a configuration file and a named workspace:
+
+```bash
+npx @keygraph/shannon@latest start -u https://your-app.com -r /path/to/your-repo -c ./my-app-config.yaml -w q1-audit
+```
+
+Source-build equivalents:
+
+```bash
+./shannon start -u https://your-app.com -r /path/to/your-repo
+./shannon start -u https://your-app.com -r /path/to/your-repo -c ./my-app-config.yaml -w q1-audit
+```
+
+The repository is mounted read-only inside the worker container. A local application must be passed as `http://host.docker.internal:<port>`; see [Platforms and networking](https://github.com/KeygraphHQ/shannon/blob/main/docs/platforms.md).
+
+### How a White-Box Scan Works
+
+1. **Preflight** checks the repository path, the configuration file and its `code_path` rules, the model credential (with one real request), and that the target answers.
+2. **Cyber access verification** confirms your model provider will serve security workloads. See [AI providers](https://github.com/KeygraphHQ/shannon/blob/main/docs/ai-providers.md#cyber-safeguards-do-this-before-your-first-scan).
+3. **Browser preflight** loads the target page, and the login page when one is configured, in the agents' browser.
+4. **Authentication**, when configured, performs one real login and saves the session for the agents to reuse.
+5. **Agentic static analysis**, when `agentic_sast` is enabled, reads the repository for vulnerabilities alongside the pentest.
+6. **Pre-recon** reads the source code to map the architecture, entry points, authentication, and dangerous sinks.
+7. **Recon** maps the live attack surface and ties what the running application does back to the code.
+8. **Vulnerability analysis** runs one agent per class in parallel: injection, cross-site scripting, authentication, authorization, and SSRF.
+9. **Finding reconciliation** merges each class's candidates with any agentic static analysis findings, removes duplicates, and groups them into exploitation tasks.
+10. **Exploitation** attempts a real proof of concept for each task against the running application. Candidates Shannon can't demonstrate are discarded.
+11. **Reporting** writes the PDF, Markdown, and SARIF reports from the demonstrated findings.
+
+While the pentest runs, Shannon checks that the target is still answering. If it stops responding, the scan stops instead of reporting the outage as findings.
+
+With `exploit: "false"`, Shannon skips exploitation and reports the analysis findings instead, each with a confidence rating. See [Configuration](https://github.com/KeygraphHQ/shannon/blob/main/docs/configuration.md#report-options).
+
+The five classes run as parallel lanes. On a slow or rate-limited model endpoint, `SHANNON_MAX_CONCURRENCY` and `SHANNON_AGENT_TIMEOUT_HOURS` tune them; see [Slow model endpoints](https://github.com/KeygraphHQ/shannon/blob/main/docs/ai-providers.md#slow-model-endpoints).
+
+### What White-Box Scans Test
+
+- Injection
+- Cross-site scripting
+- Broken authentication
+- Broken authorization
+- Server-side request forgery
+
+When agentic static analysis is enabled, findings outside these five classes are tested in a separate exploitation lane.
+
+### White-Box Settings
+
+White-box scans use every configuration setting except `openapi`. See [Configuration](https://github.com/KeygraphHQ/shannon/blob/main/docs/configuration.md) and its [settings table](https://github.com/KeygraphHQ/shannon/blob/main/docs/configuration.md#white-box-and-black-box-settings).
+
+### White-Box Output
+
+```text
+workspaces/{hostname}_{sessionId}/
+|-- Security-Assessment-Report.pdf   # the final report (PDF)
+|-- Security-Assessment-Report.md    # the final report (Markdown)
+|-- report.sarif                     # SARIF 2.1.0, on exploit runs
+`-- .shannon/                        # internals
+    |-- deliverables/                # report source, per-phase analysis, queues
+    |-- reconciliation/              # finding reconciliation artifacts
+    |-- agents/                      # per-agent logs, one file per agent
+    |-- scratchpad/                  # screenshots, scripts
+    |-- session.json                 # resume state
+    `-- workflow.log                 # the scan log
+```
+
+`-o <path>` also copies the reports to another folder. See [SARIF output](https://github.com/KeygraphHQ/shannon/blob/main/docs/configuration.md#sarif-output).
+
+### Resuming a White-Box Scan
+
+Pass the same `-w`, URL, and `-r` to resume:
+
+```bash
+npx @keygraph/shannon@latest start -u https://your-app.com -r /path/to/your-repo -w q1-audit
+```
+
+Completed agents are skipped. Resuming a `partial` scan retries only the agents that failed and writes the report again, so finding numbers and wording can change. See [Workspaces and resuming](https://github.com/KeygraphHQ/shannon/blob/main/docs/workspaces.md).
+
+### White-Box Limitations
+
+- It needs the application's source code.
+- Don't point it at an untrusted repository: content in the code can try to steer the agents.
+- A full run takes roughly 1 to 1.5 hours.
+
+## Black-Box Scans
+
+### Run a Black-Box Scan
+
+```bash
+npx @keygraph/shannon@latest start -u https://your-app.com --blackbox
+```
+
+With a configuration file and a named workspace:
+
+```bash
+npx @keygraph/shannon@latest start -u https://your-app.com --blackbox -c ./my-app-config.yaml -w q1-dast
+```
+
+Source-build equivalents:
+
+```bash
+./shannon start -u https://your-app.com --blackbox
+./shannon start -u https://your-app.com --blackbox -c ./my-app-config.yaml -w q1-dast
+```
+
+A local application must be passed as `http://host.docker.internal:<port>`; see [Platforms and networking](https://github.com/KeygraphHQ/shannon/blob/main/docs/platforms.md).
+
+If you pass `-r` with `--blackbox`, Shannon ignores it and says so. The same applies to the white-box-only settings `SHANNON_MAX_CONCURRENCY` and `SHANNON_AGENT_TIMEOUT_HOURS`.
+
+### How a Black-Box Scan Works
+
+1. **Preflight** checks the model credential with one real request, and checks that the target answers. A bad key or an unreachable target fails here, before any agent runs.
+2. **Cyber access verification** confirms your model provider will serve security workloads, as in a white-box scan.
+3. **Browser preflight** loads the target page in the agents' browser.
+4. **Authentication**, when configured, performs one real login using your `login_flow` steps.
+5. **Reconnaissance** maps the application. A recon agent sends browser agents to explore the application one area at a time, while a proxy records every request and response, and WhatWeb fingerprints the technology stack. Shannon turns the recorded traffic into an OpenAPI description of the endpoints it saw, and merges it with your own spec if you supplied one.
+6. **The strategy loop** forms hypotheses about likely vulnerabilities and works through them. Each iteration either sends a verification agent to try to exploit one hypothesis, or an explore agent to gather more information. The loop runs for up to 40 iterations, or until the strategy agent concludes there is nothing left worth testing.
+7. **Reporting** writes the PDF and Markdown reports from the exploits that were confirmed.
+
+While reconnaissance and the strategy loop run, Shannon checks that the target is still answering. If it stops responding, the scan stops instead of reporting the outage as findings.
+
+### What Black-Box Scans Test
+
+Black-box scans work through the OWASP Top 10 2025 categories that can be proven without source code, including:
+
+- **Broken access control**: IDOR, privilege escalation, forced browsing, path traversal, SSRF, CSRF, CORS misconfiguration, open redirects, sensitive data exposure, and JWT or token manipulation.
+- **Injection**: SQL, NoSQL, OS command, template, and other injection types, and reflected, stored, and DOM-based cross-site scripting.
+- **Authentication failures**: brute-force and rate-limit gaps, default credentials, account enumeration, session handling, password recovery, authentication bypass, OAuth and SSO weaknesses, and MFA bypass.
+- **Known vulnerabilities** in the technologies the fingerprint identifies.
+
+### Black-Box Settings
+
+Black-box scans use these settings:
+
+- `description` and `context`, to understand the application
+- `authentication`, which must include `login_flow` steps (see below)
+- `rules.avoid` and `rules.focus`, except `code_path` rules
+- `rules_of_engagement`
+- `report.min_severity`, `report.min_confidence`, and `report.guidance`
+- `openapi`, an OpenAPI spec for the target
+
+Settings that only white-box scans use are ignored, and Shannon names them in a warning when the scan starts: `agentic_sast`, `exploit`, `report.sarif`, and `code_path` rules.
+
+#### Login Flow Is Required for Authenticated Scans
+
+A black-box scan logs in by following your `login_flow` steps, so any `authentication` block must include them. Shannon refuses to start a black-box scan whose `authentication` block has no `login_flow`. `login_type` and `login_url` are still required by the configuration format, but black-box scans don't use them. See [Writing login flow](https://github.com/KeygraphHQ/shannon/blob/main/docs/configuration.md#writing-login-flow).
+
+#### Supplying an OpenAPI Spec
+
+If you have an OpenAPI description of the target's API, pass it with `openapi`. The path is relative to the configuration file, and the spec must be YAML (`.yaml` or `.yml`):
+
+```yaml
+openapi: ./openapi.yaml
+```
+
+Shannon checks the file before the scan starts: it must exist, parse as YAML, and contain a `paths` key. During reconnaissance Shannon merges it with the endpoints it observed. Endpoints that appear only in your spec are marked as unverified, so the agents know they were not seen in traffic.
+
+#### Report Filters
+
+`min_severity`, `min_confidence`, and `guidance` work as described in [Report options](https://github.com/KeygraphHQ/shannon/blob/main/docs/configuration.md#report-options). Unlike white-box exploit runs, black-box scans apply `min_confidence` too.
+
+### Black-Box Output
+
+```text
+workspaces/{hostname}_{sessionId}/
+|-- Security-Assessment-Report.pdf   # the final report (PDF)
+|-- Security-Assessment-Report.md    # the final report (Markdown)
+`-- .shannon/                        # internals
+    |-- workflow.log                 # the scan log
+    |-- agent.log                    # agent activity, including each browser agent's steps
+    |-- session.json                 # scan state
+    |-- recon-output.json            # reconnaissance results
+    |-- openapi.yaml                 # endpoints observed during recon, merged with your spec
+    |-- output.har                   # the HTTP traffic recorded during recon
+    |-- whatweb.txt                  # technology fingerprint
+    |-- memory.md                    # what the strategy loop has tested so far
+    `-- confirmed_exploits.json      # the structured findings behind the report
+```
+
+Black-box scans do not produce SARIF. `-o <path>` also copies the reports to another folder.
+
+> [!WARNING]
+> `output.har` holds the raw HTTP traffic recorded during reconnaissance, including any session cookies and tokens for your test accounts. Shannon redacts common credential patterns in `agent.log`, but not in `output.har` or the other workspace files. Treat the whole workspace as sensitive.
+
+### Resuming a Black-Box Scan
+
+Pass the same `-w` and URL with `--blackbox` to resume:
+
+```bash
+npx @keygraph/shannon@latest start -u https://your-app.com --blackbox -w q1-dast
+```
+
+A resumed scan that still has iterations left:
+
+- runs preflight, cyber access verification, browser preflight, and the login again, because the environment may have changed;
+- reuses the reconnaissance results when they are already in the workspace; and
+- continues the strategy loop with the iterations it has left. The 40-iteration budget covers the whole scan, not each resume.
+
+A scan that has used all 40 iterations, for example one that failed during reporting, runs preflight and goes straight to reporting.
+
+A completed black-box scan can't be resumed. Start a new scan with a different `-w` name.
+
+### Black-Box Limitations
+
+- Findings carry HTTP-level evidence but no source code locations.
+- Agents stay on the target's origin: the same scheme, hostname, and port, plus another port on the same host when the application itself uses it. When authentication is configured, they may also use the login provider the login flow requires.
+- Black-box scans work through up to 40 iterations, so a large application can take several hours, and model costs grow with the number of iterations.
+- Content in the target's pages and responses can try to steer the agents, as repository content can in a white-box scan.
+
+## Shared by Both Modes
+
+### Validate Before the Long Run
+
+Two cheap checks catch most failures before a full scan. Each runs in a fresh workspace:
+
+```bash
+# Confirm the model, the credential, and cyber-safeguard approval.
+npx @keygraph/shannon@latest start -u https://your-app.com -r /path/to/your-repo --validate-model
+npx @keygraph/shannon@latest start -u https://your-app.com --blackbox --validate-model
+
+# Perform one real login with the configured login flow, then stop.
+npx @keygraph/shannon@latest start -u https://your-app.com -r /path/to/your-repo -c ./my-app-config.yaml --validate-auth
+npx @keygraph/shannon@latest start -u https://your-app.com --blackbox -c ./my-app-config.yaml --validate-auth
+```
+
+`--validate-auth` needs an `authentication` block; a black-box one must include `login_flow` steps.
+
+### Monitoring
+
+`status`, `logs`, `scans`, and `stop` work the same way in both modes:
+
+- `status` shows each mode's own stages. A white-box scan shows Preflight, Cyber access verification, Browser Preflight, Authentication, Pre-Recon, Recon, Vulnerability Analysis, Exploitation, and Reporting, plus Agentic SAST when enabled. A black-box scan shows Preflight, Cyber access, Browser preflight, Authentication, Recon, Strategy loop (with the current iteration, such as `iteration 7/40`), and Reporting.
+- `logs` follows `.shannon/workflow.log` in both. A white-box scan also writes one log per agent under `.shannon/agents/`, which `logs --agent <name>` and `logs --list-agents` read. A black-box scan writes all agent activity to a single `.shannon/agent.log` instead.
+
+See [Source build and CLI commands](https://github.com/KeygraphHQ/shannon/blob/main/docs/development.md#common-commands).
+
+### Workspaces
+
+A workspace belongs to the mode that created it. A white-box workspace can't be resumed with `--blackbox`, and a black-box workspace can't be resumed without it. See [Workspaces and resuming](https://github.com/KeygraphHQ/shannon/blob/main/docs/workspaces.md).
+
+### Safety
+
+The same rules apply to both modes: test only systems you own or are authorized to test, and never production. See [Safety and limitations](https://github.com/KeygraphHQ/shannon/blob/main/docs/safety.md).
 
 ---
 
@@ -591,6 +936,8 @@ workspaces/{hostname}_{sessionId}/
 # Configuration
 
 Shannon can run without a configuration file, but configuration enables authenticated testing, scope guidance, rules of engagement, and report filtering.
+
+One configuration file serves both white-box scans and [black-box scans](https://github.com/KeygraphHQ/shannon/blob/main/docs/scan-modes.md#black-box-scans). Each scan reads the settings it uses and ignores the rest; see [White-Box and Black-Box Settings](#white-box-and-black-box-settings).
 
 ## Credential Precedence
 
@@ -632,14 +979,22 @@ Source-build equivalent:
 # Describe your target environment.
 description: "Next.js e-commerce app on PostgreSQL. Local dev environment; .env files contain local-only credentials."
 
-# Every scan runs all five vulnerability classes.
+# Specific background notes, each a one-line summary plus details (optional).
+# context:
+#   - summary: "Payments run in Stripe test mode"
+#     details: "Checkout uses Stripe test keys, so card 4242 4242 4242 4242 works."
 
-# Agentic static analysis. `enabled` is its only setting.
+# Every white-box scan runs all five vulnerability classes.
+
+# Agentic static analysis. `enabled` is its only setting. White-box only.
 # agentic_sast:
 #   enabled: "true"
 
-# Skip the exploitation phase.
+# Skip the exploitation phase. White-box only.
 # exploit: "false"
+
+# OpenAPI spec for the target, relative to this file. Black-box only.
+# openapi: ./openapi.yaml
 
 # Free-form rules of engagement.
 # rules_of_engagement: |
@@ -652,6 +1007,7 @@ authentication:
   login_url: "https://your-app.com/login"
   credentials:
     username: "test@example.com"
+    role: "admin"  # optional: the account's role in the app
     password: "yourpassword"
     totp_secret: "LB2E2RX7XFHSTGCK"
 
@@ -672,11 +1028,13 @@ authentication:
 
 rules:
   avoid:
+    - value: "Do not submit the contact form; it emails real staff"
+
     - description: "AI should avoid testing logout functionality"
       type: url_path
       value: "/logout"
 
-    # code_path values are repo-relative file paths or globs.
+    # code_path values are repo-relative file paths or globs. White-box only.
     # - description: "Out-of-scope vendored libraries"
     #   type: code_path
     #   value: "src/vendor/**"
@@ -695,9 +1053,29 @@ rules:
 #   sarif: "false"
 ```
 
+A rule with no `type` is an `instruction`: a plain sentence the agent follows as written, such as "Do not submit the contact form". Typed rules match one aspect of a request or of the source: `url_path`, `subdomain`, `domain`, `method`, `header`, `parameter`, and `code_path`.
+
+## White-Box and Black-Box Settings
+
+A setting the current scan doesn't use is ignored, and Shannon names it in a warning when the scan starts. The one exception is `authentication.login_type` and `login_url`: every `authentication` block must have them, so black-box scans ignore them without a warning.
+
+| Setting | White box | Black box |
+| --- | --- | --- |
+| `description`, `context` | Yes | Yes |
+| `authentication` | Yes | Yes, and `login_flow` steps are required |
+| `rules.avoid`, `rules.focus` | Yes | Yes, except `code_path` rules |
+| `rules_of_engagement` | Yes | Yes |
+| `report.min_severity`, `report.guidance` | Yes | Yes |
+| `report.min_confidence` | Only when `exploit` is `"false"` | Yes |
+| `report.sarif` | Yes | No |
+| `agentic_sast`, `exploit` | Yes | No |
+| `openapi` | No | Yes |
+
+`openapi` names an OpenAPI spec (YAML) for the target, relative to the configuration file. A black-box scan merges it with the endpoints it observes during reconnaissance. See [Supplying an OpenAPI spec](https://github.com/KeygraphHQ/shannon/blob/main/docs/scan-modes.md#supplying-an-openapi-spec).
+
 ## Analysis Scope and Agentic SAST
 
-Every scan runs all five analysis classes: Injection, Cross-Site Scripting, Authentication, Authorization, and
+Every white-box scan runs all five analysis classes: Injection, Cross-Site Scripting, Authentication, Authorization, and
 Server-Side Request Forgery. The class set is fixed and has no configuration selector.
 
 Agentic static analysis is opt-in:
@@ -719,11 +1097,11 @@ finishes as "partial".
 | Key | Effect |
 | --- | --- |
 | `min_severity` | Drops findings rated below this severity. Applies in both exploitative and analysis-only runs. |
-| `min_confidence` | Drops findings rated below this confidence. Applies only when `exploit` is `"false"`. |
+| `min_confidence` | Drops findings rated below this confidence. In white-box scans it applies only when `exploit` is `"false"`; black-box scans always apply it. |
 | `guidance` | Free-text instruction to the report agent, such as which topics to exclude. |
-| `sarif` | SARIF 2.1.0 log alongside the Markdown report. On by default for exploit runs; set `"false"` to opt out. Ignored when `exploit` is `"false"`. |
+| `sarif` | SARIF 2.1.0 log alongside the Markdown report. On by default for exploit runs; set `"false"` to opt out. Ignored when `exploit` is `"false"`. White-box only. |
 
-Every finding carries a severity, but it does not mean the same thing in each mode: an exploitative run measures severity from what the exploit demonstrated, while an analysis-only run assesses it from the class of flaw and the impact it would have. An analysis-only finding carries a confidence rating alongside its severity, since nothing was proven. Setting `min_confidence` on an exploitative run is ignored, and Shannon logs a warning naming the threshold to use instead.
+Every finding carries a severity, but it does not mean the same thing in each mode: an exploitative run measures severity from what the exploit demonstrated, while an analysis-only run assesses it from the class of flaw and the impact it would have. An analysis-only finding carries a confidence rating alongside its severity, since nothing was proven. Setting `min_confidence` on a white-box exploitative run is ignored, and Shannon logs a warning naming the threshold to use instead. Black-box scans always apply it.
 
 ### SARIF Output
 
@@ -739,8 +1117,6 @@ Each finding becomes one SARIF result, filed under a rule per vulnerability clas
 If the SARIF log cannot be written, the JSON and Markdown reports are still produced and the scan finishes as "partial".
 
 The log is written only for exploitative runs. `sarif` is ignored when `exploit` is `"false"`.
-
-Supported rule types include `url_path`, `subdomain`, `domain`, `method`, `header`, `parameter`, and `code_path`.
 
 ## Writing Login Flow
 
@@ -781,13 +1157,19 @@ npx @keygraph/shannon start -u https://your-app.com -r /path/to/repo -c config.y
 The run performs preflight and the single real login, then stops. No pentest, reconciliation, or report
 is produced. It requires an `authentication` block in the config.
 
+For a black-box scan, add `--blackbox` and leave out `-r`. The `authentication` block must include `login_flow` steps, because a black-box scan logs in by following them:
+
+```bash
+npx @keygraph/shannon start -u https://your-app.com --blackbox -c config.yaml --validate-auth
+```
+
 ---
 
 # File: docs/ai-providers.md
 
 # AI Providers
 
-One model runs the entire scan — pre-recon, recon, vulnerability analysis, exploitation, and reporting. A single setting names both the provider and the model:
+One model runs the entire scan — pre-recon, recon, vulnerability analysis, exploitation, and reporting in a white-box scan, and every agent in a black-box scan. A single setting names both the provider and the model:
 
 ```bash
 export SHANNON_AI_MODEL=<provider>:<model-id>
@@ -1259,6 +1641,8 @@ Source-build equivalent:
 ./shannon start -u http://host.docker.internal:3000 -r /path/to/repo
 ```
 
+The same applies to black-box scans: pass `--blackbox` in place of `-r /path/to/repo`.
+
 ## Custom Hostnames
 
 If your local stack uses custom hostnames mapped in `/etc/hosts`, Shannon forwards those entries into the worker container at scan start.
@@ -1281,7 +1665,7 @@ SHANNON_FORWARD_HOSTS=false
 
 # Workspaces and Resuming
 
-Shannon uses workspaces to store scan state, logs, prompts, and deliverables. Workspaces allow interrupted or failed runs to resume without re-running completed agents.
+Shannon uses workspaces to store scan state, logs, and deliverables. Workspaces allow interrupted or failed runs to resume without re-running completed agents.
 
 ## How Workspaces Work
 
@@ -1292,8 +1676,8 @@ Shannon uses workspaces to store scan state, logs, prompts, and deliverables. Wo
 - Use `-w <name>` to give a run a custom name.
 - To resume a run, pass the same workspace name with `-w`.
 - Each agent's progress is checkpointed so resumed runs can skip completed work.
-- Resuming a `partial` scan retries only the agents that failed. Shannon then writes the report again so it includes the retried results, so finding numbers and wording can differ from the previous report.
-- The final report is surfaced at the workspace root as `Security-Assessment-Report.pdf` and `Security-Assessment-Report.md`. Run internals — deliverables, logs, prompts, and session state — live under a hidden `.shannon/` directory.
+- Resuming a `partial` white-box scan retries only the agents that failed. Shannon then writes the report again so it includes the retried results, so finding numbers and wording can differ from the previous report.
+- The final report is surfaced at the workspace root as `Security-Assessment-Report.pdf` and `Security-Assessment-Report.md`. Run internals — deliverables, logs, and session state — live under a hidden `.shannon/` directory.
 
 > [!NOTE]
 > The URL must match the original workspace URL when resuming. Shannon rejects mismatched URLs to prevent cross-target contamination.
@@ -1332,6 +1716,18 @@ Source-build equivalents:
 ./shannon scans
 ```
 
+## Black-Box Workspaces
+
+[Black-box scans](https://github.com/KeygraphHQ/shannon/blob/main/docs/scan-modes.md#black-box-scans) use workspaces the same way. Resume one with the same `-w`, the same URL, and `--blackbox`:
+
+```bash
+npx @keygraph/shannon start -u https://example.com --blackbox -w my-dast
+```
+
+- A workspace belongs to the mode that created it. A white-box workspace can't be resumed with `--blackbox`, and a black-box workspace can't be resumed without it.
+- A resumed black-box scan with iterations left runs preflight, cyber access verification, browser preflight, and the login again, reuses its reconnaissance results, and continues the strategy loop with the iterations it has left. A scan that has used all 40 iterations goes straight to reporting.
+- A completed black-box scan can't be resumed. Start a new scan with a different `-w` name.
+
 ---
 
 # File: docs/safety.md
@@ -1367,11 +1763,11 @@ For maximum isolation, run Shannon inside a disposable virtual machine.
 
 - **Verification is required**: Shannon uses a proof-by-exploitation methodology, but final reports can still contain weakly supported or incorrect details. Human review is essential.
 - **Model support**: results vary by model. A model that does not follow Shannon's instructions or tool-use constraints reliably may produce incomplete, inaccurate, or unstable runs.
-- **Prompt injection risk**: Do not point Shannon at untrusted or adversarial codebases. AI-powered tools that read source code can be influenced by malicious repository content.
+- **Prompt injection risk**: Do not point Shannon at untrusted or adversarial codebases. AI-powered tools that read source code can be influenced by malicious repository content. Black-box scans read the target's pages and responses instead, and content there can try to steer the agents in the same way.
 
 ## Scope of Analysis
 
-Shannon currently targets exploitable vulnerabilities in these classes:
+[White-box scans](https://github.com/KeygraphHQ/shannon/blob/main/docs/scan-modes.md#white-box-scans) target exploitable vulnerabilities in these classes:
 
 - Broken Authentication
 - Broken Authorization
@@ -1379,13 +1775,17 @@ Shannon currently targets exploitable vulnerabilities in these classes:
 - Cross-Site Scripting
 - Server-Side Request Forgery
 
+[Black-box scans](https://github.com/KeygraphHQ/shannon/blob/main/docs/scan-modes.md#black-box-scans) work from the running application alone and cover broken access control (including SSRF), injection (including cross-site scripting), authentication failures, and known vulnerabilities in the technologies they fingerprint. They stay on the target's origin, plus another port on the same host when the application itself uses it and, when authentication is configured, the login provider the login flow requires.
+
 Shannon's proof-by-exploitation model means it does not report issues it cannot actively exploit, such as many vulnerable dependency, insecure configuration, or broad policy findings.
 
-For broader coverage, Keygraph Pro and Enterprise add black-box and white-box agentic pentesting, graph-based static analysis, SCA reachability, secrets detection, business logic testing, remediation workflows, SLA tracking, and reporting dashboards.
+For broader coverage, Keygraph Pro and Enterprise add continuous agentic pentesting, graph-based static analysis, SCA reachability, secrets detection, business logic testing, remediation workflows, SLA tracking, and reporting dashboards.
 
 ## Cost and Performance
 
 A full test run typically takes roughly 1 to 1.5 hours. LLM API costs vary by model pricing, target complexity, selected provider, and concurrency.
+
+A black-box scan works through up to 40 iterations of its strategy loop, so on a large application it can take several hours, and its cost grows with the number of iterations.
 
 ---
 
@@ -1395,13 +1795,24 @@ A full test run typically takes roughly 1 to 1.5 hours. LLM API costs vary by mo
 
 Shannon focuses on exploitable findings that can be validated against a running application.
 
-## Current Shannon Coverage
+## White-Box Coverage
+
+[White-box scans](https://github.com/KeygraphHQ/shannon/blob/main/docs/scan-modes.md#white-box-scans) read the source code and test the running application for:
 
 - Broken Authentication
 - Broken Authorization
 - Injection
 - Cross-Site Scripting
 - Server-Side Request Forgery
+
+## Black-Box Coverage
+
+[Black-box scans](https://github.com/KeygraphHQ/shannon/blob/main/docs/scan-modes.md#black-box-scans) test the running application without its source code. They cover:
+
+- Broken access control, including IDOR, privilege escalation, SSRF, CSRF, and token manipulation
+- Injection, including cross-site scripting
+- Authentication failures
+- Known vulnerabilities in the technologies the scan fingerprints
 
 ## Reporting Philosophy
 
@@ -1645,25 +2056,23 @@ The probe detected the crash with the `fatal-error-in-band` signal, the actual P
 
 # Keygraph Pro and Enterprise
 
-Shannon is an open-source pentester. It reads your source, maps routes and data flows, runs real attacks against a live target, and writes PDF and SARIF reports. It runs locally, in CI, or air-gapped with your own model. Shannon is a complete pentester, not a trial edition.
+Shannon is an open-source pentester. It reads your source, maps routes and data flows, runs real attacks against a live target, and writes PDF and SARIF reports. Without source code, its black-box mode attacks the running application. It runs locally, in CI, or air-gapped with your own model. Shannon is a complete pentester, not a trial edition.
 
-Pro and Enterprise are Keygraph's commercial editions. They are built on an enhanced, enterprise-grade version of the Shannon engine, run continuously across hundreds of repositories, and add what a security team needs around it: black-box pentesting that needs no source code, audit-depth static analysis on a parsed code graph, SCA and secrets scanning, one deduplicated record per vulnerability across scans and scanners, fix pull requests, fix verification, two-way Jira sync, and SSO, RBAC, and audit logs. They are for security teams that own vulnerability management across many engineering teams and need one place to triage, assign, fix, and verify.
+Pro and Enterprise are Keygraph's commercial editions. They are built on an enhanced, enterprise-grade version of the Shannon engine, run continuously across hundreds of repositories, and add what a security team needs around it: audit-depth static analysis on a parsed code graph, SCA and secrets scanning, one deduplicated record per vulnerability across scans and scanners, fix pull requests, fix verification, two-way Jira sync, and SSO, RBAC, and audit logs. They are for security teams that own vulnerability management across many engineering teams and need one place to triage, assign, fix, and verify.
 
 The Community Program is Pro at no cost for organizations that qualify. Every module is included in Pro, Enterprise, and the Community Program. They differ in price, eligibility, hosting, and support. Current prices and the full feature table are at [keygraph.io/pricing](https://keygraph.io/pricing).
 
 Every edition is BYOK: you bring your own model key and pay your provider directly. Shannon runs from your machine or CI runner, so with Shannon, Keygraph never receives your source or your model traffic. The Community Program and Pro are cloud-hosted and managed by Keygraph, in a US or EU region. Enterprise deploys inside your cloud or data center, including fully air-gapped.
-
-No source code? Use the [Blackbox Pentester](https://keygraph.io/agentic-blackbox-pentester).
 
 ## Compare editions
 
 | | Shannon (open source) | Community Program | Pro | Enterprise |
 | --- | --- | --- | --- | --- |
 | Price | Open source under AGPL-3.0. You pay only your own model costs | $0 in cloud service fees while you qualify. You pay only your own AI provider usage | $50 per active developer per month, every module included, no add-ons | Custom |
-| Best for | Developers and teams running repository-level pentests locally or in CI | U.S.-based 501(c)(3) nonprofits, and seed or pre-Series-A startups with 20 or fewer active developers | Teams that want every module, cloud-hosted and managed by Keygraph | Security organizations running continuous AppSec across many teams and repositories that need it inside their own environment |
+| Best for | Developers and teams running white-box or black-box pentests locally or in CI | U.S.-based 501(c)(3) nonprofits, and seed or pre-Series-A startups with 20 or fewer active developers | Teams that want every module, cloud-hosted and managed by Keygraph | Security organizations running continuous AppSec across many teams and repositories that need it inside their own environment |
 | Code analysis | Agent pass over architecture, entry points, and data flows to seed the pentest, plus optional multi-stage security code analysis, sized to finish inside a CI run | Same as Pro | Persistent code property graph plus a long-running analysis harness with interprocedural taint, sanitizer modeling, cross-repo context, exploit chains, and multi-pass review | Same as Pro |
 | White-box pentesting | On-demand, source-aware white-box pentesting with optional authenticated testing, focused on injection, XSS, SSRF, broken authentication, and broken authorization, with proof by exploitation | Same as Pro | The enterprise-grade Shannon engine, run continuously against white-box and grey-box targets, with proof by exploitation | Same as Pro |
-| Black-box pentesting (no source code) | Not included. Shannon needs the target's source code | Same as Pro | Agents attack the running application from the outside with no source access, with up to 4 login credentials for multi-role testing. Findings are validated with working exploits | Same as Pro |
+| Black-box pentesting (no source code) | On-demand black-box pentesting (`--blackbox`) of the running application with no source access, with optional authenticated testing for one account, and proof by exploitation | Same as Pro | Agents attack the running application with no source access, logged in as one test account. Findings are validated with working exploits | Same as Pro |
 | SCA and secrets | Not included | Same as Pro | SCA with reachability and secrets scanning, including repository history | Same as Pro |
 | Findings management | Per-run PDF, Markdown, JSON, and SARIF 2.1.0, with SARIF upload to GitHub code scanning | Same as Pro | One record per vulnerability per repository across scans and scanners, with status history, auto-reopen, ownership, SLAs, dashboards, and audit evidence | Same as Pro |
 | Fix pull requests and retests | Fix manually from the report, then re-run the scan to verify | Same as Pro | Fix pull requests for a developer to review and apply, verified by re-analysis and exploit replay without a full rescan | Same as Pro |
@@ -1711,7 +2120,7 @@ Shannon focuses on injection, XSS, SSRF, and broken authentication and authoriza
 
 The pentesting engine is an enhanced, enterprise-grade version of the Shannon engine, built on the same methodology and the same rule: a pentest finding requires a working exploit. No exploit, no finding. Pro and Enterprise store the exploit and replay it later to verify the fix.
 
-The Blackbox Pentester applies the same rule without source access. It attacks the running application from the outside with a real browser and terminal, and it can take up to 4 login credentials (Google OAuth, GitHub, or custom auth) to test privilege escalation and IDOR across roles.
+Black-box pentesting in Pro and Enterprise applies the same rule without source access. It attacks the running application with a real browser and terminal, and it can log in with one set of credentials for authenticated testing.
 
 SCA prioritizes vulnerable dependencies that application code actually reaches. Secrets scanning covers current source and repository history.
 

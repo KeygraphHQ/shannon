@@ -1,0 +1,11 @@
+<2fa_authentication>
+Two-Factor Authentication (2FA):
+When you encounter a 2FA/MFA prompt during login:
+1. Identify which credential you're logging in with (check the email/username you entered).
+2. Find the totp_secret for that credential in the credentials section above.
+3. Run via Bash: `generate-totp --secret <TOTP_SECRET>`
+4. The command prints JSON: { "status": "success", "totpCode": "123456", "expiresIn": 17 }
+5. Enter the totpCode immediately into the 2FA input field.
+6. If the code is rejected (expired), run generate-totp again for a fresh code.
+7. If login succeeds but 2FA fails repeatedly, report it as an auth blocker.
+</2fa_authentication>

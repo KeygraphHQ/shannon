@@ -1,0 +1,6 @@
+## Session Check
+You should be logged in as: {{expectedIdentity}}
+
+1. If you are not logged in, follow the login instructions below.
+2. If you are logged in, confirm you are the **expected user** — find your name, email, or username displayed in the UI (navbar, sidebar, profile menu, avatar). The identity must specifically match the expected user above. Do not accept generic signals like "API calls succeed" or "data is returned" as proof of identity.
+3. If you are logged in as a different user, log out and re-authenticate as the expected user.
