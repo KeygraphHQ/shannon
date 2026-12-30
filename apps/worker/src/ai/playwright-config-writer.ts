@@ -50,6 +50,7 @@ function buildStealthConfig(initScriptPath: string) {
       browserName: 'chromium',
       launchOptions: {
         headless: true,
+        chromiumSandbox: true,
         args: ['--disable-blink-features=AutomationControlled'],
         ignoreDefaultArgs: ['--enable-automation'],
       },
