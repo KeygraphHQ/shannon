@@ -5,9 +5,9 @@
 // as published by the Free Software Foundation.
 
 /**
- * Writes <sourceDir>/.playwright/cli.config.json with stealth defaults so
- * `playwright-cli open` auto-loads them from the agent's cwd. Skipped when a
- * config already exists so user-provided files are never clobbered.
+ * Writes ~/.playwright/cli.config.json with stealth defaults. playwright-cli
+ * loads it as its global config, so the defaults apply whatever directory an
+ * agent runs from. Any existing file is replaced.
  *
  * NOTE: Playwright's MCP browser config treats `initScript` entries as file
  * paths, not inline source. The stealth script is written alongside the config
@@ -15,16 +15,8 @@
  */
 
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
-
-async function pathExists(p: string): Promise<boolean> {
-  try {
-    await fs.access(p);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 const STEALTH_INIT_SCRIPT = `delete Object.getPrototypeOf(navigator).webdriver;
 
@@ -53,10 +45,12 @@ window.chrome.runtime = window.chrome.runtime || {
 
 function buildStealthConfig(initScriptPath: string) {
   return {
+    timeouts: { idle: 0 },
     browser: {
       browserName: 'chromium',
       launchOptions: {
         headless: true,
+        chromiumSandbox: true,
         args: ['--disable-blink-features=AutomationControlled'],
         ignoreDefaultArgs: ['--enable-automation'],
       },
@@ -72,19 +66,12 @@ function buildStealthConfig(initScriptPath: string) {
   };
 }
 
-export type StealthConfigWriteResult = 'wrote' | 'skipped-existing';
-
-export async function writePlaywrightStealthConfig(
-  sourceDir: string,
-): Promise<{ result: StealthConfigWriteResult; configPath: string }> {
-  const playwrightDir = path.join(sourceDir, '.playwright');
+export async function writePlaywrightStealthConfig(homeDir: string = os.homedir()): Promise<string> {
+  const playwrightDir = path.join(homeDir, '.playwright');
   const configPath = path.join(playwrightDir, 'cli.config.json');
-  if (await pathExists(configPath)) {
-    return { result: 'skipped-existing', configPath };
-  }
   const initScriptPath = path.join(playwrightDir, 'scripts', 'stealth.js');
   await fs.mkdir(path.dirname(initScriptPath), { recursive: true });
   await fs.writeFile(initScriptPath, STEALTH_INIT_SCRIPT);
   await fs.writeFile(configPath, JSON.stringify(buildStealthConfig(initScriptPath), null, 2));
-  return { result: 'wrote', configPath };
+  return configPath;
 }

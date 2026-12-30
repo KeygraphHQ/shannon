@@ -55,28 +55,29 @@ RUN apk update && apk add --no-cache \
     curl \
     ca-certificates \
     shadow \
+    lsof \
     # Typst tarball decompression
     xz \
     # Language runtimes (minimal)
     nodejs-22 \
     npm \
     python3 \
-    # Chromium browser and dependencies for Playwright
-    chromium \
-    # Additional libraries Chromium needs
-    nss \
-    freetype \
-    harfbuzz \
-    # X11 libraries for headless browser
-    libx11 \
+    # Libraries for the Chromium that playwright-cli downloads
+    alsa-lib \
+    cups-libs \
+    libatk-bridge-2.0 \
+    libnss \
+    libudev \
     libxcomposite \
     libxdamage \
-    libxext \
     libxfixes \
+    libxkbcommon \
     libxrandr \
     mesa-gbm \
-    # Font rendering
-    fontconfig
+    pango \
+    # Fonts
+    font-opensans \
+    ttf-dejavu
 
 # Install Typst (report PDF compilation)
 ARG TYPST_VERSION=0.14.2
@@ -116,11 +117,18 @@ COPY --from=builder /app/apps/cli/package.json /app/apps/cli/package.json
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/licenses/shannon/
 COPY LICENSES/ /usr/share/licenses/shannon/LICENSES/
 
-RUN npm install -g --ignore-scripts @playwright/cli@0.1.1
-RUN mkdir -p /tmp/.claude/skills && \
+# `install --skills` also downloads Chromium, kept outside /root so the non-root worker can read it.
+# The .playwright folder it leaves is removed because playwright-cli groups sessions by the nearest one.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
+RUN npm install -g --ignore-scripts @playwright/cli@0.1.25
+RUN mkdir -p /home/pentest/.claude/skills && \
     playwright-cli install --skills && \
-    cp -r .claude/skills/playwright-cli /tmp/.claude/skills/ && \
-    rm -rf .claude
+    cp -r .claude/skills/playwright-cli /home/pentest/.claude/skills/ && \
+    rm -rf .claude .playwright && \
+    chmod -R a+rX /opt/pw-browsers && \
+    ln -s /opt/pw-browsers/chromium-*/chrome-linux*/chrome /usr/bin/chromium && \
+    ln -s chromium /usr/bin/chromium-browser && \
+    chromium-browser --version
 
 # Symlink CLI tools onto PATH
 RUN ln -s /app/apps/worker/dist/scripts/generate-totp.js /usr/local/bin/generate-totp && \
@@ -130,12 +138,9 @@ RUN ln -s /app/apps/worker/dist/scripts/generate-totp.js /usr/local/bin/generate
 
 # Create directories for session data and ensure proper permissions
 RUN mkdir -p /app/sessions /app/repos /app/workspaces && \
-    mkdir -p /tmp/.cache /tmp/.config /tmp/.npm /tmp/.pi/agent && \
+    mkdir -p /home/pentest/.pi/agent && \
     chmod 777 /app && \
-    chmod 777 /tmp/.cache && \
-    chmod 777 /tmp/.config && \
-    chmod 777 /tmp/.npm && \
-    chown -R pentest:pentest /app /tmp/.claude /tmp/.pi
+    chown -R pentest:pentest /app /home/pentest
 
 COPY entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh
@@ -146,10 +151,8 @@ ENV PATH="/usr/local/bin:$PATH"
 ENV SHANNON_DOCKER=true
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 ENV PLAYWRIGHT_MCP_EXECUTABLE_PATH=/usr/bin/chromium-browser
-ENV npm_config_cache=/tmp/.npm
-ENV HOME=/tmp
-ENV XDG_CACHE_HOME=/tmp/.cache
-ENV XDG_CONFIG_HOME=/tmp/.config
+ENV NO_UPDATE_NOTIFIER=1
+ENV HOME=/home/pentest
 
 ENTRYPOINT ["/app/entrypoint.sh"]
 CMD ["node", "apps/worker/dist/temporal/worker.js"]

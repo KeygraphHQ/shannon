@@ -61,8 +61,8 @@ export function envBool(name: string, defaultValue: boolean): boolean {
 
 const USE_PI_AUTH_ENV = 'SHANNON_USE_PI_AUTH';
 
-/** Where the host's auth.json is mounted: pi's standard location (worker HOME is /tmp), read natively. */
-export const PI_AUTH_CONTAINER_PATH = '/tmp/.pi/agent/auth.json';
+/** Where the host's auth.json is mounted: pi's standard location under the worker's home, read natively. */
+export const PI_AUTH_CONTAINER_PATH = '/home/pentest/.pi/agent/auth.json';
 
 /** Host path to pi's credential file. */
 export function resolveHostPiAuthPath(): string {
