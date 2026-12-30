@@ -10,9 +10,9 @@ if [ -n "$TARGET_UID" ] && [ "$TARGET_UID" != "$CURRENT_UID" ]; then
   groupdel pentest 2>/dev/null || true
 
   groupadd -o -g "$TARGET_GID" pentest
-  useradd -u "$TARGET_UID" -g pentest -s /bin/bash -M pentest
+  useradd -u "$TARGET_UID" -g pentest -s /bin/bash -d /home/pentest -M pentest
 
-  chown -R pentest:pentest /app/sessions /app/workspaces /tmp/.claude /tmp/.pi
+  chown -R pentest:pentest /app/sessions /app/workspaces /home/pentest
 fi
 
 exec su -m pentest -c "exec $*"

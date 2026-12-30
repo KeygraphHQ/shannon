@@ -120,9 +120,9 @@ COPY LICENSES/ /usr/share/licenses/shannon/LICENSES/
 # The .playwright folder it leaves is removed because playwright-cli groups sessions by the nearest one.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
 RUN npm install -g --ignore-scripts @playwright/cli@0.1.25
-RUN mkdir -p /tmp/.claude/skills && \
+RUN mkdir -p /home/pentest/.claude/skills && \
     playwright-cli install --skills && \
-    cp -r .claude/skills/playwright-cli /tmp/.claude/skills/ && \
+    cp -r .claude/skills/playwright-cli /home/pentest/.claude/skills/ && \
     rm -rf .claude .playwright && \
     chmod -R a+rX /opt/pw-browsers && \
     ln -s /opt/pw-browsers/chromium-*/chrome-linux*/chrome /usr/bin/chromium && \
@@ -137,12 +137,9 @@ RUN ln -s /app/apps/worker/dist/scripts/generate-totp.js /usr/local/bin/generate
 
 # Create directories for session data and ensure proper permissions
 RUN mkdir -p /app/sessions /app/repos /app/workspaces && \
-    mkdir -p /tmp/.cache /tmp/.config /tmp/.npm /tmp/.pi/agent && \
+    mkdir -p /home/pentest/.pi/agent && \
     chmod 777 /app && \
-    chmod 777 /tmp/.cache && \
-    chmod 777 /tmp/.config && \
-    chmod 777 /tmp/.npm && \
-    chown -R pentest:pentest /app /tmp/.claude /tmp/.pi
+    chown -R pentest:pentest /app /home/pentest
 
 COPY entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh
@@ -154,10 +151,7 @@ ENV SHANNON_DOCKER=true
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 ENV PLAYWRIGHT_MCP_EXECUTABLE_PATH=/usr/bin/chromium-browser
 ENV NO_UPDATE_NOTIFIER=1
-ENV npm_config_cache=/tmp/.npm
-ENV HOME=/tmp
-ENV XDG_CACHE_HOME=/tmp/.cache
-ENV XDG_CONFIG_HOME=/tmp/.config
+ENV HOME=/home/pentest
 
 ENTRYPOINT ["/app/entrypoint.sh"]
 CMD ["node", "apps/worker/dist/temporal/worker.js"]
