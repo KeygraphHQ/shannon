@@ -55,6 +55,7 @@ RUN apk update && apk add --no-cache \
     curl \
     ca-certificates \
     shadow \
+    lsof \
     # Typst tarball decompression
     xz \
     # Language runtimes (minimal)
