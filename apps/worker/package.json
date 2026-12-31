@@ -50,8 +50,8 @@
     "ajv": "^8.12.0",
     "ajv-formats": "^2.1.1",
     "dotenv": "^16.4.5",
-    "handlebars": "^4.7.9",
-    "js-yaml": "^4.1.0",
+    "handlebars": "^4.7.10",
+    "js-yaml": "^4.3.1",
     "typebox": "1.1.38",
     "zx": "^8.0.0"
   },
