@@ -41,6 +41,22 @@ export const PROVIDER_EXTRA_ENV: Readonly<Record<CuratedProviderId, readonly str
   'amazon-bedrock': ['AWS_REGION'],
 };
 
+/**
+ * Anthropic workload identity federation: a credential for the `anthropic` provider
+ * that stands in for an API key. The workload exchanges an identity token from its own
+ * IdP for a short-lived access token, which the Anthropic SDK inside pi mints and
+ * refreshes itself. These are the SDK's own variable names. The required three must be
+ * set together; the optional two refine which account is billed. An API key wins over
+ * them, as in the SDK and pi. Mirrors ANTHROPIC_FEDERATION_ENV in apps/worker/src/ai/models.ts.
+ */
+export const ANTHROPIC_FEDERATION_ENV = {
+  required: ['ANTHROPIC_FEDERATION_RULE_ID', 'ANTHROPIC_ORGANIZATION_ID', 'ANTHROPIC_IDENTITY_TOKEN_FILE'],
+  optional: ['ANTHROPIC_SERVICE_ACCOUNT_ID', 'ANTHROPIC_WORKSPACE_ID'],
+} as const;
+
+/** The federation variable naming a file on disk: a host path, mounted into the worker at another. */
+export const ANTHROPIC_IDENTITY_TOKEN_FILE_ENV = 'ANTHROPIC_IDENTITY_TOKEN_FILE';
+
 /** Human-readable credential requirement, used in "nothing configured" errors. */
 export const PROVIDER_CREDENTIAL_HINT: Readonly<Record<CuratedProviderId, string>> = {
   anthropic: 'ANTHROPIC_API_KEY (or CLAUDE_CODE_OAUTH_TOKEN)',

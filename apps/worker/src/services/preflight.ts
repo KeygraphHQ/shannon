@@ -21,6 +21,7 @@
 
 import type { LookupAddress } from 'node:dns';
 import { lookup } from 'node:dns/promises';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
@@ -36,6 +37,8 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import { glob } from 'zx';
 import {
+  ANTHROPIC_IDENTITY_TOKEN_FILE_ENV,
+  anthropicFederationConfigured,
   type CuratedProviderId,
   createModelRuntime,
   GENERIC_API_KEY_ENV,
@@ -284,7 +287,7 @@ async function probeCredentialsWithPi(
 
 /** Credential env var a curated provider reads, for "credential missing" messages. */
 const PROVIDER_CREDENTIAL_HINT: Readonly<Record<CuratedProviderId, string>> = {
-  anthropic: 'ANTHROPIC_API_KEY (or CLAUDE_CODE_OAUTH_TOKEN)',
+  anthropic: 'ANTHROPIC_API_KEY (or CLAUDE_CODE_OAUTH_TOKEN), or the workload identity federation variables',
   openai: 'OPENAI_API_KEY',
   xai: 'XAI_API_KEY',
   'amazon-bedrock': 'AWS_BEARER_TOKEN_BEDROCK and AWS_REGION',
@@ -296,11 +299,21 @@ function credentialHint(providerId: string): string {
   return curated ?? GENERIC_API_KEY_ENV;
 }
 
+/**
+ * Whether the run's Anthropic credential is workload identity federation: the provider is
+ * anthropic, no API key was resolved for it, and every federation variable is present. The
+ * CLI forwarded the variables and mounted the token file; pi performs the exchange itself.
+ */
+function usesFederation(providerId: string, apiKey: string | undefined): boolean {
+  return providerId === 'anthropic' && apiKey === undefined && anthropicFederationConfigured();
+}
+
 /** Human-readable label for which credential path a run is using. */
-function describeAuth(providerId: string, baseUrl: string | undefined): string {
+function describeAuth(providerId: string, baseUrl: string | undefined, federation: boolean): string {
   if (baseUrl) return `custom endpoint (${baseUrl})`;
   if (piAuthPresent()) return `${providerId} credentials from pi auth.json`;
   if (providerId === 'amazon-bedrock') return 'Bedrock bearer token';
+  if (federation) return 'Anthropic workload identity federation';
   return `${providerId} API key`;
 }
 
@@ -325,14 +338,16 @@ async function validateCredentials(logger: ActivityLogger): Promise<Result<void,
   logger.info(`Model: ${spec.providerId}:${spec.modelId}`);
 
   // 2. Credential presence. Bedrock needs both AWS_ vars; every other provider
-  //    needs one API key.
+  //    needs one API key, or Anthropic a complete federation configuration with
+  //    its identity token where the variable says.
   const credentials = resolveProviderCredentials(spec.providerId);
+  const federation = usesFederation(spec.providerId, credentials.apiKey);
 
   // With a mounted pi auth.json the env-var checks don't apply — step 4's probe validates it.
   const isBedrock = spec.providerId === 'amazon-bedrock';
   const missing =
     isBedrock && !piAuthPresent() ? ['AWS_REGION', 'AWS_BEARER_TOKEN_BEDROCK'].filter((n) => !process.env[n]) : [];
-  if (!piAuthPresent() && (missing.length > 0 || (!isBedrock && !credentials.apiKey))) {
+  if (!piAuthPresent() && (missing.length > 0 || (!isBedrock && !federation && !credentials.apiKey))) {
     return err(
       new PentestError(
         `No credentials found for provider "${spec.providerId}". Set ${credentialHint(spec.providerId)} in .env.`,
@@ -342,6 +357,23 @@ async function validateCredentials(logger: ActivityLogger): Promise<Result<void,
         ErrorCode.AUTH_FAILED,
       ),
     );
+  }
+
+  // The CLI checked the token file on the host. This is that file as the worker sees it, so a
+  // mount that went wrong fails here, named, rather than inside the SDK's token exchange.
+  if (federation) {
+    const tokenFile = process.env[ANTHROPIC_IDENTITY_TOKEN_FILE_ENV];
+    if (tokenFile === undefined || !existsSync(tokenFile)) {
+      return err(
+        new PentestError(
+          `${ANTHROPIC_IDENTITY_TOKEN_FILE_ENV} names no file the worker can read ("${tokenFile ?? ''}"). The CLI mounts the host's token file there; start the scan with shannon start so the mount is made.`,
+          'config',
+          false,
+          { providerId: spec.providerId, identityTokenFile: tokenFile },
+          ErrorCode.AUTH_FAILED,
+        ),
+      );
+    }
   }
 
   // 3. Model must exist in the registry, for every provider and endpoint — Bedrock IDs
@@ -390,7 +422,7 @@ async function validateCredentials(logger: ActivityLogger): Promise<Result<void,
   //    rather than partway through the run. Bedrock included: pi resolves the
   //    bearer token from the primed credential and the region from AWS_REGION,
   //    so the probe exercises the same auth path the scan will.
-  const authType = describeAuth(spec.providerId, credentials.baseUrl);
+  const authType = describeAuth(spec.providerId, credentials.baseUrl, federation);
   logger.info(`Validating ${authType} via pi...`);
   const probe = await probeCredentialsWithPi(baseModel, modelRuntime, authType);
   if (isErr(probe)) return probe;
