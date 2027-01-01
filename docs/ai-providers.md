@@ -12,7 +12,7 @@ The provider half decides where the request goes, which credential is used, and 
 
 | Provider | Value | Credential |
 | --- | --- | --- |
-| Anthropic | `anthropic` | `SHANNON_AI_API_KEY` (or `CLAUDE_CODE_OAUTH_TOKEN`) |
+| Anthropic | `anthropic` | `SHANNON_AI_API_KEY` (or `CLAUDE_CODE_OAUTH_TOKEN`), or [workload identity federation](#anthropic-workload-identity-federation) |
 | OpenAI | `openai` | `SHANNON_AI_API_KEY` |
 | xAI | `xai` | `SHANNON_AI_API_KEY` |
 | AWS Bedrock | `amazon-bedrock` | `AWS_REGION` and `AWS_BEARER_TOKEN_BEDROCK` |
@@ -117,6 +117,36 @@ export SHANNON_AI_MODEL=amazon-bedrock:us.anthropic.claude-opus-4-8
 ```
 
 Bedrock uses bearer-token authentication only. IAM access keys, session tokens, assumed roles, and instance profiles are not supported. The model must be enabled in your region.
+
+## Anthropic workload identity federation
+
+[Workload Identity Federation](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation) lets a workload authenticate to Anthropic without a static API key. Your identity provider — Kubernetes, GCP, AWS, GitHub Actions, Entra ID, Okta, SPIFFE — issues the workload a short-lived identity token, and Anthropic exchanges it for a short-lived access token. No long-lived secret exists anywhere, which is what teams that forbid static keys need, and what Anthropic's Cyber Verification Program is moving gated models toward.
+
+Set the three required variables and name an Anthropic model:
+
+```bash
+export ANTHROPIC_FEDERATION_RULE_ID=fdrl_...
+export ANTHROPIC_ORGANIZATION_ID=...
+export ANTHROPIC_IDENTITY_TOKEN_FILE=/path/to/identity.jwt
+export SHANNON_AI_MODEL=anthropic:claude-sonnet-4-6
+```
+
+`ANTHROPIC_SERVICE_ACCOUNT_ID` and `ANTHROPIC_WORKSPACE_ID` are optional; set them to choose which account the usage is billed to. These are the variable names the Anthropic SDK reads. Shannon defines none of its own.
+
+Shannon forwards the variables into the scan container and mounts the identity token file into it read-only, the same way `SHANNON_USE_PI_AUTH=1` mounts Pi's `auth.json`. The SDK inside the harness performs the exchange, and exchanges again each time the access token expires.
+
+> [!IMPORTANT]
+> The scan reads the token file afresh for every exchange, so the file has to stay current for as long as the scan runs. A token that your identity provider rewrites **in place** (a Kubernetes projected volume, a GitHub Actions step that writes `> identity.jwt`, a `systemd` timer) keeps a long scan authenticated with no help from Shannon. A file that is replaced by a new one under the same name is not picked up, because the mount follows the file itself and not its name: write to the file, do not rename over it.
+
+An API key wins over federation. If `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, or `SHANNON_AI_API_KEY` is also set, the scan uses the key and says so with a warning before it starts; unset the key to authenticate by federation. A configuration with only some of the three required variables fails before any Docker work starts, with the missing ones named.
+
+The variables have to be exported in the shell that runs Shannon, or set in `.env` in source-build mode. `npx @keygraph/shannon setup` does not write them to `config.toml`.
+
+To confirm the setup, add `--validate-model` to `start`: the run performs the preflight model checks, including one real request through the federation path, and then stops.
+
+```bash
+npx @keygraph/shannon start -u https://your-app.com -r /path/to/repo --validate-model
+```
 
 ## Custom base URL
 
@@ -373,7 +403,7 @@ Checks run before a scan starts, so mistakes fail immediately rather than partwa
 
 - **Provider and model ID** — validated against the Pi harness catalogue. An unknown provider or model ID fails preflight with a pointer to [pi.dev/models](https://pi.dev/models). To run a model the catalogue does not carry, describe it with [`--models-config`](#custom-model-configuration).
 - **Model configuration** — when `--models-config` is passed, the file is parsed and schema-checked before the scan starts, and a fault fails preflight with the offending field named.
-- **Credential presence** — validated for the selected provider, or read from Pi when `SHANNON_USE_PI_AUTH=1`.
+- **Credential presence** — validated for the selected provider, read from Pi when `SHANNON_USE_PI_AUTH=1`, or, for Anthropic, a complete [federation configuration](#anthropic-workload-identity-federation) whose identity token file is where it says.
 - **Credential validity** — one minimal request against the model the scan will use, so a rejected key, an exhausted quota, or a model the account cannot reach fails before any agent runs. Bedrock included: its bearer token and region go through the same probe.
 
 ## Migrating from the three-tier configuration

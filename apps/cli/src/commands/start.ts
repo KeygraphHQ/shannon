@@ -11,7 +11,15 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import * as p from '@clack/prompts';
 import { ensureDocker, ensureImage, ensureInfra, randomSuffix, spawnWorker } from '../docker.js';
-import { buildEnvFlags, loadEnv, resolveHostPiAuthPath, shouldUsePiAuth, validateCredentials } from '../env.js';
+import {
+  buildEnvFlags,
+  loadEnv,
+  resolveHostIdentityTokenPath,
+  resolveHostPiAuthPath,
+  shouldUsePiAuth,
+  usesAnthropicFederation,
+  validateCredentials,
+} from '../env.js';
 import { fail, warn } from '../errors.js';
 import { runExpPhp2shell } from '../exp-php2shell/run.js';
 import { prepareWorktreeGitMounts } from '../git-worktree.js';
@@ -296,6 +304,9 @@ export async function start(args: StartArgs): Promise<void> {
   if (!creds.valid) {
     fail(creds.error ?? 'Invalid credentials');
   }
+  if (creds.warning !== undefined) {
+    warn(creds.warning);
+  }
   const limitsError = runLimitsError();
   if (limitsError !== undefined) {
     fail(limitsError);
@@ -423,6 +434,7 @@ export async function start(args: StartArgs): Promise<void> {
   fs.rmSync(startupErrorPath, { force: true });
 
   // 9. Spawn the worker container.
+  const identityTokenHostPath = usesAnthropicFederation() ? resolveHostIdentityTokenPath() : undefined;
   const proc = spawnWorker({
     version: args.version,
     url: args.url,
@@ -443,6 +455,7 @@ export async function start(args: StartArgs): Promise<void> {
     ...(args.authOnly && { authOnly: true }),
     ...(args.validateModel && { validateModel: true }),
     ...(shouldUsePiAuth() && { piAuthHostPath: resolveHostPiAuthPath() }),
+    ...(identityTokenHostPath !== undefined && { identityTokenHostPath }),
   });
 
   // Bail if `docker run -d` itself fails (mount error, image missing, etc.)

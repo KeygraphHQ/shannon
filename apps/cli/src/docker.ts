@@ -13,7 +13,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import type { SpinnerResult } from '@clack/prompts';
-import { envBool, PI_AUTH_CONTAINER_PATH } from './env.js';
+import { envBool, IDENTITY_TOKEN_CONTAINER_PATH, PI_AUTH_CONTAINER_PATH } from './env.js';
 import { fail, warn } from './errors.js';
 import type { WorktreeGitMounts } from './git-worktree.js';
 import { getMode, isDevMode } from './mode.js';
@@ -417,6 +417,7 @@ export interface WorkerOptions {
   authOnly?: boolean;
   validateModel?: boolean;
   piAuthHostPath?: string;
+  identityTokenHostPath?: string;
 }
 
 /**
@@ -494,6 +495,13 @@ export function spawnWorker(opts: WorkerOptions): ChildProcess {
   // Reuse the host's pi credentials: mount only the auth file, allowing token refreshes to persist.
   if (opts.piAuthHostPath) {
     args.push('-v', `${opts.piAuthHostPath}:${PI_AUTH_CONTAINER_PATH}`);
+  }
+
+  // Anthropic workload identity federation: mount only the identity token, read-only. The SDK
+  // mints and refreshes access tokens from it, re-reading the file as each one expires, so the
+  // worker sees the file as the host keeps it current without ever being able to change it.
+  if (opts.identityTokenHostPath) {
+    args.push('-v', `${opts.identityTokenHostPath}:${IDENTITY_TOKEN_CONTAINER_PATH}:ro`);
   }
 
   // Environment

@@ -3,6 +3,8 @@
  *
  * Local mode: loads ./.env via dotenv.
  * NPX mode: fills gaps from ~/.shannon/config.toml (no .env).
+ * A credential is an API key for the selected provider, the host's pi login,
+ * or for Anthropic a workload identity federation configuration.
  */
 
 import fs from 'node:fs';
@@ -12,6 +14,8 @@ import dotenv from 'dotenv';
 import { resolveConfig } from './config/resolver.js';
 import { getMode } from './mode.js';
 import {
+  ANTHROPIC_FEDERATION_ENV,
+  ANTHROPIC_IDENTITY_TOKEN_FILE_ENV,
   CURATED_PROVIDERS,
   type CuratedProviderId,
   GENERIC_API_KEY_ENV,
@@ -78,6 +82,84 @@ export function shouldUsePiAuth(): boolean {
   return piAuthFlagEnabled() && fs.existsSync(resolveHostPiAuthPath());
 }
 
+/** Where the host's Anthropic identity token is mounted: a fixed path, since the host's own means nothing in the worker. */
+export const IDENTITY_TOKEN_CONTAINER_PATH = '/home/pentest/.shannon/anthropic-identity-token';
+
+/** The three variables a federation configuration cannot do without, as they are named in error messages. */
+const FEDERATION_REQUIREMENT =
+  'ANTHROPIC_FEDERATION_RULE_ID, ANTHROPIC_ORGANIZATION_ID and ANTHROPIC_IDENTITY_TOKEN_FILE';
+
+/** Where to read about federation, appended to the errors that send an operator there. */
+const FEDERATION_DOC =
+  'See https://github.com/KeygraphHQ/shannon/blob/main/docs/ai-providers.md#anthropic-workload-identity-federation';
+
+/** Host path the federation configuration names for the identity token, or undefined when the variable is unset or blank. */
+export function resolveHostIdentityTokenPath(): string | undefined {
+  const value = process.env[ANTHROPIC_IDENTITY_TOKEN_FILE_ENV]?.trim();
+  return value || undefined;
+}
+
+/** Every federation variable, required and optional. */
+function federationVars(): readonly string[] {
+  return [...ANTHROPIC_FEDERATION_ENV.required, ...ANTHROPIC_FEDERATION_ENV.optional];
+}
+
+/** Required federation variables that are not set. */
+function missingFederationVars(): readonly string[] {
+  return ANTHROPIC_FEDERATION_ENV.required.filter((name) => !process.env[name]?.trim());
+}
+
+/** Federation variables that are set, or none. */
+function setFederationVars(): readonly string[] {
+  return federationVars().filter((name) => Boolean(process.env[name]?.trim()));
+}
+
+/** Whether every required federation variable is set. The optional two do not decide presence. */
+function hasCompleteFederationConfig(): boolean {
+  return missingFederationVars().length === 0;
+}
+
+/**
+ * Whether the scan's Anthropic credential is workload identity federation: the provider is
+ * anthropic, no API key would be used for it, and every required federation variable is set.
+ * A key wins over federation, as in pi, so a leftover key switches this off.
+ */
+export function usesAnthropicFederation(): boolean {
+  if (shouldUsePiAuth()) return false;
+  const spec = resolveModelSpec();
+  if (typeof spec === 'string' || spec.providerId !== 'anthropic') return false;
+  if (hasNamedCredential('anthropic') || process.env[GENERIC_API_KEY_ENV]) return false;
+  return hasCompleteFederationConfig();
+}
+
+/**
+ * Why the federation configuration cannot be used, or undefined when it can: every required
+ * variable set, and an identity token file where the last one points.
+ */
+function describeFederationProblem(): string | undefined {
+  const missing = missingFederationVars();
+  if (missing.length > 0) {
+    const is = missing.length === 1 ? 'is' : 'are';
+    return [
+      `Anthropic workload identity federation is only partly configured: ${missing.join(', ')} ${is} not set.`,
+      `Set all three of ${FEDERATION_REQUIREMENT}, or unset them and set an API key instead.`,
+      FEDERATION_DOC,
+    ].join('\n');
+  }
+
+  const tokenPath = resolveHostIdentityTokenPath();
+  if (tokenPath === undefined || !fs.existsSync(tokenPath)) {
+    const where = tokenPath === undefined ? '' : ` ("${tokenPath}")`;
+    return [
+      `${ANTHROPIC_IDENTITY_TOKEN_FILE_ENV} names no file that exists${where}.`,
+      'It must point at the identity token your IdP issues for this workload.',
+      FEDERATION_DOC,
+    ].join('\n');
+  }
+
+  return undefined;
+}
+
 /**
  * Load credentials into process.env.
  * Local mode: loads ./.env via dotenv.
@@ -96,6 +178,8 @@ export function loadEnv(): void {
  * Build `-e` flags for docker run. Forwards the common vars plus only the
  * selected provider's credentials, passed by name (`-e KEY`) so secret values
  * stay out of the `docker run` argv; docker inherits them from this process's env.
+ * A federation configuration goes the same way, except for the token file: its
+ * host path is replaced by the path the file is mounted at in the worker.
  */
 export function buildEnvFlags(): string[] {
   const flags: string[] = ['-e', 'TEMPORAL_ADDRESS=shannon-temporal:7233'];
@@ -109,17 +193,31 @@ export function buildEnvFlags(): string[] {
     }
   }
 
+  // The ids are not secrets and go by name; the token file's value is a path, and is the
+  // one value written out explicitly, since the host's path is not the worker's.
+  if (usesAnthropicFederation()) {
+    for (const key of federationVars()) {
+      if (key !== ANTHROPIC_IDENTITY_TOKEN_FILE_ENV && process.env[key]) {
+        flags.push('-e', key);
+      }
+    }
+    flags.push('-e', `${ANTHROPIC_IDENTITY_TOKEN_FILE_ENV}=${IDENTITY_TOKEN_CONTAINER_PATH}`);
+  }
+
   return flags;
 }
 
 interface CredentialValidation {
   valid: boolean;
   error?: string;
+  /** A configuration that works but is probably not what was meant, for the caller to surface. */
+  warning?: string;
 }
 
 /**
  * Whether the shell environment already carries a usable credential — the host's
- * pi login, or an API key for the selected provider. Reads process.env only.
+ * pi login, an API key for the selected provider, or a complete Anthropic federation
+ * configuration. Reads process.env only.
  */
 export function hasExportedCredentials(): boolean {
   if (shouldUsePiAuth()) return true;
@@ -135,10 +233,11 @@ function hasNamedCredential(providerId: CuratedProviderId): boolean {
   return PROVIDER_EXTRA_ENV[providerId].every((name) => Boolean(process.env[name]));
 }
 
-/** Whether the selected provider has a credential. Bedrock needs its AWS_ vars; the generic key never stands in for it. */
+/** Whether the selected provider has a credential. Bedrock needs its AWS_ vars, Anthropic may authenticate by federation, and the generic key never stands in for Bedrock. */
 function hasCredential(providerId: string): boolean {
   if (providerId === 'amazon-bedrock') return hasNamedCredential('amazon-bedrock');
   if (isCuratedProvider(providerId) && hasNamedCredential(providerId)) return true;
+  if (providerId === 'anthropic' && hasCompleteFederationConfig()) return true;
   return Boolean(process.env[GENERIC_API_KEY_ENV]);
 }
 
@@ -164,7 +263,11 @@ function describeMissingCredential(providerId: string): string {
       getMode() === 'local'
         ? `Set ${requirement} in .env or export it.`
         : `Export the variables or run 'npx @keygraph/shannon setup'.`;
-    return `No credentials found for provider "${providerId}". ${hint}`;
+    const byFederation =
+      providerId === 'anthropic'
+        ? ` Or set ${FEDERATION_REQUIREMENT} to authenticate by workload identity federation.`
+        : '';
+    return `No credentials found for provider "${providerId}". ${hint}${byFederation}`;
   }
 
   const [provider] = configuredProviders();
@@ -202,9 +305,36 @@ export function validateCredentials(): CredentialValidation {
     return { valid: true };
   }
 
-  // 2. The selected provider must have a credential
-  if (!hasCredential(spec.providerId)) {
+  // 2. The selected provider must have a credential: an API key, or for Anthropic a complete
+  //    federation configuration whose identity token file is where it says. A key wins over
+  //    federation, as in pi, so the federation variables are only examined once no key is set.
+  const apiKeyConfigured =
+    (isCuratedProvider(spec.providerId) && hasNamedCredential(spec.providerId)) ||
+    Boolean(process.env[GENERIC_API_KEY_ENV]);
+  const federationAttempted = spec.providerId === 'anthropic' && setFederationVars().length > 0;
+
+  if (!apiKeyConfigured && federationAttempted) {
+    const problem = describeFederationProblem();
+    if (problem !== undefined) {
+      return { valid: false, error: problem };
+    }
+  } else if (!hasCredential(spec.providerId)) {
     return { valid: false, error: describeMissingCredential(spec.providerId) };
+  }
+
+  // A complete federation configuration beside an API key is not an error: the key is used and
+  // the federation variables never reach the worker. It does look like an operator meant both,
+  // so the run says which one it went with.
+  let warning: string | undefined;
+  if (apiKeyConfigured && spec.providerId === 'anthropic' && hasCompleteFederationConfig()) {
+    const setKeyNames = [
+      ...PROVIDER_API_KEY_ENV.anthropic.filter((name) => Boolean(process.env[name])),
+      ...(process.env[GENERIC_API_KEY_ENV] ? [GENERIC_API_KEY_ENV] : []),
+    ];
+    warning = [
+      'An Anthropic API key is set, so it is used and the workload identity federation variables are ignored.',
+      `To authenticate by federation instead, unset ${setKeyNames.join(' and ')}.`,
+    ].join('\n');
   }
 
   // 3. Exactly one provider may be configured. Several complete credentials make
@@ -234,5 +364,5 @@ export function validateCredentials(): CredentialValidation {
     return { valid: false, error: lines.join('\n') };
   }
 
-  return { valid: true };
+  return { valid: true, ...(warning !== undefined && { warning }) };
 }

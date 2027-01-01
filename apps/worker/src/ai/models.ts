@@ -80,6 +80,30 @@ export const PROVIDER_API_KEY_ENV: Readonly<Record<CuratedProviderId, readonly s
   'amazon-bedrock': ['AWS_BEARER_TOKEN_BEDROCK'],
 };
 
+/**
+ * Anthropic workload identity federation: a credential for the `anthropic` provider
+ * that stands in for an API key. The workload exchanges an identity token from its own
+ * IdP for a short-lived access token, which the Anthropic SDK inside pi mints and
+ * refreshes itself, reading these variables straight from the environment as it does
+ * for Bedrock's AWS_ variables. The required three must be set together; the optional
+ * two refine which account is billed. An API key wins over them, as in the SDK and pi.
+ *
+ * Mirrored by the CLI's table of the same name (`apps/cli/src/model-spec.ts`), which
+ * forwards the variables and mounts the token file the last required one names.
+ */
+export const ANTHROPIC_FEDERATION_ENV = {
+  required: ['ANTHROPIC_FEDERATION_RULE_ID', 'ANTHROPIC_ORGANIZATION_ID', 'ANTHROPIC_IDENTITY_TOKEN_FILE'],
+  optional: ['ANTHROPIC_SERVICE_ACCOUNT_ID', 'ANTHROPIC_WORKSPACE_ID'],
+} as const;
+
+/** The federation variable naming the identity token file, which the CLI mounts into the worker. */
+export const ANTHROPIC_IDENTITY_TOKEN_FILE_ENV = 'ANTHROPIC_IDENTITY_TOKEN_FILE';
+
+/** Whether the environment carries every required federation variable, which pi then resolves on its own. */
+export function anthropicFederationConfigured(): boolean {
+  return ANTHROPIC_FEDERATION_ENV.required.every((name) => Boolean(process.env[name]?.trim()));
+}
+
 /** Model used when SHANNON_AI_MODEL is unset. */
 export const DEFAULT_MODEL_SPEC = 'anthropic:claude-sonnet-4-6';
 
