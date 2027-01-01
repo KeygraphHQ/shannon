@@ -104,7 +104,7 @@ export function buildEnvFlags(): string[] {
   const providerVars = typeof spec === 'string' ? [] : providerForwardVars(spec.providerId);
 
   for (const key of [...COMMON_FORWARD_VARS, ...providerVars]) {
-    if (process.env[key]) {
+    if (process.env[key]?.trim()) {
       flags.push('-e', key);
     }
   }
@@ -131,15 +131,15 @@ export function hasExportedCredentials(): boolean {
 /** Whether a curated provider has its own named credential set (API key plus any extra var). */
 function hasNamedCredential(providerId: CuratedProviderId): boolean {
   const apiKeys = PROVIDER_API_KEY_ENV[providerId];
-  if (!apiKeys.some((name) => Boolean(process.env[name]))) return false;
-  return PROVIDER_EXTRA_ENV[providerId].every((name) => Boolean(process.env[name]));
+  if (!apiKeys.some((name) => Boolean(process.env[name]?.trim()))) return false;
+  return PROVIDER_EXTRA_ENV[providerId].every((name) => Boolean(process.env[name]?.trim()));
 }
 
 /** Whether the selected provider has a credential. Bedrock needs its AWS_ vars; the generic key never stands in for it. */
 function hasCredential(providerId: string): boolean {
   if (providerId === 'amazon-bedrock') return hasNamedCredential('amazon-bedrock');
   if (isCuratedProvider(providerId) && hasNamedCredential(providerId)) return true;
-  return Boolean(process.env[GENERIC_API_KEY_ENV]);
+  return Boolean(process.env[GENERIC_API_KEY_ENV]?.trim());
 }
 
 /** Curated providers with a named credential. The generic key is neutral, so it never counts toward ambiguity. */
@@ -213,7 +213,7 @@ export function validateCredentials(): CredentialValidation {
   const configured = configuredProviders();
   if (configured.length > 1) {
     const setKeys = (id: CuratedProviderId): string[] =>
-      PROVIDER_API_KEY_ENV[id].filter((name) => Boolean(process.env[name]));
+      PROVIDER_API_KEY_ENV[id].filter((name) => Boolean(process.env[name]?.trim()));
     const list = configured.map((id) => `${id} (${setKeys(id).join(', ')})`).join(' and ');
     const others = configured.filter((id) => id !== spec.providerId);
     const extraVars = others.flatMap(setKeys);
